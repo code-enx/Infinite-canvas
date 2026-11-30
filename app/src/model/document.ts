@@ -1,0 +1,421 @@
+/**
+ * Pure functions for creating, validating, serialising and migrating projects.
+ * No React, no DOM, no platform access — this module is fully unit-tested.
+ */
+import { nanoid } from 'nanoid';
+import {
+  DEFAULT_FONT,
+  DEFAULT_SETTINGS,
+  FORMAT_VERSION,
+  type Asset,
+  type Board,
+  type BoardObject,
+  type Camera,
+  type ChecklistItem,
+  type ChecklistObject,
+  type ImageObject,
+  type LinkObject,
+  type NoteObject,
+  type Project,
+  type ShapeObject,
+  type StrokeObject,
+} from './types';
+import type { Box } from './geometry';
+
+export const FILE_EXTENSION = '.icanvas.json';
+
+const now = () => new Date().toISOString();
+
+export function newId(): string {
+  return nanoid(12);
+}
+
+export function createBoard(name = 'Untitled board'): Board {
+  const t = now();
+  return { id: newId(), name, camera: { x: 0, y: 0, zoom: 1 }, objects: [], createdAt: t, updatedAt: t };
+}
+
+export function createProject(name = 'Untitled project'): Project {
+  const t = now();
+  return {
+    formatVersion: FORMAT_VERSION,
+    id: newId(),
+    name,
+    boards: [createBoard('Main board')],
+    assets: {},
+    settings: { ...DEFAULT_SETTINGS },
+    createdAt: t,
+    updatedAt: t,
+  };
+}
+
+export function createNote(x: number, y: number, partial: Partial<NoteObject> = {}): NoteObject {
+  const kind = partial.kind ?? 'text';
+  return {
+    id: newId(),
+    type: 'note',
+    kind,
+    x,
+    y,
+    w: kind === 'box' ? 240 : 260,
+    h: kind === 'box' ? 120 : 40,
+    rotation: 0,
+    locked: false,
+    text: '',
+    color: '#ffffff',
+    textColor: '#1f2430',
+    fontSize: 16,
+    fontFamily: DEFAULT_FONT,
+    ...partial,
+  };
+}
+
+export function createImage(x: number, y: number, partial: Partial<ImageObject> & { naturalW: number; naturalH: number }): ImageObject {
+  // Default display size: natural size capped to 480 px on the long side (at zoom 1).
+  const scale = Math.min(1, 480 / Math.max(partial.naturalW, partial.naturalH, 1));
+  return {
+    id: newId(),
+    type: 'image',
+    x,
+    y,
+    w: Math.max(16, Math.round(partial.naturalW * scale)),
+    h: Math.max(16, Math.round(partial.naturalH * scale)),
+    rotation: 0,
+    locked: false,
+    assetId: null,
+    src: null,
+    opacity: 1,
+    borderWidth: 0,
+    caption: '',
+    ...partial,
+  };
+}
+
+export function createLink(x: number, y: number, partial: Partial<LinkObject> = {}): LinkObject {
+  return {
+    id: newId(),
+    type: 'link',
+    x,
+    y,
+    w: 280,
+    h: 84,
+    rotation: 0,
+    locked: false,
+    url: '',
+    title: '',
+    description: '',
+    ...partial,
+  };
+}
+
+export function createChecklistItem(text = '', indent = 0): ChecklistItem {
+  return { id: newId(), text, done: false, indent };
+}
+
+export function createChecklist(x: number, y: number, partial: Partial<ChecklistObject> = {}): ChecklistObject {
+  return {
+    id: newId(),
+    type: 'checklist',
+    x,
+    y,
+    w: 280,
+    h: 44,
+    rotation: 0,
+    locked: false,
+    title: '',
+    items: [createChecklistItem()],
+    fontSize: 15,
+    fontFamily: DEFAULT_FONT,
+    textColor: '#1f2430',
+    frame: 'none',
+    color: '#ffffff',
+    showProgress: true,
+    ...partial,
+  };
+}
+
+/** Normalise a user-typed URL: add https:// when a scheme is missing. Returns null if hopeless. */
+export function normalizeUrl(input: string): string | null {
+  const t = input.trim();
+  if (!t) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+  try {
+    const u = new URL(withScheme);
+    if (!['http:', 'https:', 'mailto:', 'file:'].includes(u.protocol)) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+export function isProbablyUrl(text: string): boolean {
+  const t = text.trim();
+  if (/\s/.test(t)) return false;
+  return /^(https?:\/\/|www\.)/i.test(t) || /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t);
+}
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+export function createShape(box: Box, kind: ShapeObject['kind'], partial: Partial<ShapeObject> = {}): ShapeObject {
+  return {
+    id: newId(),
+    type: 'shape',
+    kind,
+    ...box,
+    rotation: 0,
+    locked: false,
+    fill: 'transparent',
+    stroke: '#3b82f6',
+    strokeWidth: 2,
+    ...partial,
+  };
+}
+
+export function strokeBounds(points: [number, number, number][], size: number): Box {
+  if (points.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
+  let x1 = Infinity,
+    y1 = Infinity,
+    x2 = -Infinity,
+    y2 = -Infinity;
+  for (const [x, y] of points) {
+    if (x < x1) x1 = x;
+    if (y < y1) y1 = y;
+    if (x > x2) x2 = x;
+    if (y > y2) y2 = y;
+  }
+  const pad = size; // max possible half-width + a margin
+  return { x: x1 - pad, y: y1 - pad, w: x2 - x1 + pad * 2, h: y2 - y1 + pad * 2 };
+}
+
+export function createStroke(
+  points: [number, number, number][],
+  opts: { color: string; size: number; opacity: number; pressureSource: StrokeObject['pressureSource'] },
+): StrokeObject {
+  const b = strokeBounds(points, opts.size);
+  return { id: newId(), type: 'stroke', ...b, rotation: 0, locked: false, points, ...opts };
+}
+
+/** Deep-clone an object with a fresh id, offset by (dx, dy). */
+export function cloneObject<T extends BoardObject>(o: T, dx = 0, dy = 0): T {
+  const copy: BoardObject = structuredClone(o);
+  copy.id = newId();
+  copy.x += dx;
+  copy.y += dy;
+  if (copy.type === 'stroke') {
+    copy.points = copy.points.map(([x, y, p]) => [x + dx, y + dy, p]);
+  }
+  return copy as T;
+}
+
+export function translateObject<T extends BoardObject>(o: T, dx: number, dy: number): T {
+  if (dx === 0 && dy === 0) return o;
+  const moved = { ...o, x: o.x + dx, y: o.y + dy } as T;
+  if (moved.type === 'stroke') {
+    moved.points = moved.points.map(([x, y, p]) => [x + dx, y + dy, p]);
+  }
+  return moved;
+}
+
+// ---------------------------------------------------------------------------
+// Serialisation, validation and migration
+// ---------------------------------------------------------------------------
+
+export class ProjectFormatError extends Error {}
+
+/** Ids of assets referenced by at least one object. */
+export function referencedAssetIds(p: Project): Set<string> {
+  const ids = new Set<string>();
+  for (const b of p.boards) for (const o of b.objects) if (o.type === 'image' && o.assetId) ids.add(o.assetId);
+  return ids;
+}
+
+/** Serialise for saving. Unreferenced assets are garbage-collected so deleted images do not bloat the file. */
+export function serializeProject(p: Project): string {
+  const keep = referencedAssetIds(p);
+  const assets: Record<string, Asset> = {};
+  for (const id of Object.keys(p.assets)) if (keep.has(id)) assets[id] = p.assets[id];
+  // Assets are large; emit them compactly, the rest pretty-printed for diff-ability.
+  return JSON.stringify({ ...p, assets, updatedAt: now() }, null, 1);
+}
+
+function sanitizeAsset(id: string, raw: unknown): Asset | null {
+  if (!isObj(raw) || typeof raw.data !== 'string' || !raw.data.startsWith('data:')) return null;
+  return { id, mime: str(raw.mime, 'application/octet-stream'), data: raw.data, name: str(raw.name, id), bytes: num(raw.bytes, raw.data.length) };
+}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+function num(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+function str(v: unknown, fallback: string): string {
+  return typeof v === 'string' ? v : fallback;
+}
+
+function sanitizeObject(raw: unknown): BoardObject | null {
+  if (!isObj(raw) || typeof raw.type !== 'string' || typeof raw.id !== 'string') return null;
+  const base = {
+    id: raw.id,
+    x: num(raw.x, 0),
+    y: num(raw.y, 0),
+    w: Math.max(1, num(raw.w, 100)),
+    h: Math.max(1, num(raw.h, 100)),
+    rotation: num(raw.rotation, 0),
+    locked: raw.locked === true,
+  };
+  switch (raw.type) {
+    case 'note':
+      return {
+        ...base,
+        type: 'note',
+        // v1 notes were all coloured cards → treat them as boxes.
+        kind: raw.kind === 'text' ? 'text' : 'box',
+        text: str(raw.text, ''),
+        color: str(raw.color, '#ffffff'),
+        textColor: str(raw.textColor, '#1f2430'),
+        fontSize: num(raw.fontSize, 16),
+        fontFamily: str(raw.fontFamily, DEFAULT_FONT),
+      };
+    case 'image': {
+      const assetId = typeof raw.assetId === 'string' ? raw.assetId : null;
+      const src = typeof raw.src === 'string' && /^(https?:|data:|file:)/i.test(raw.src) ? raw.src : null;
+      if (!assetId && !src) return null;
+      return {
+        ...base,
+        type: 'image',
+        assetId,
+        src,
+        naturalW: Math.max(1, num(raw.naturalW, base.w)),
+        naturalH: Math.max(1, num(raw.naturalH, base.h)),
+        opacity: Math.min(1, Math.max(0, num(raw.opacity, 1))),
+        borderWidth: Math.max(0, num(raw.borderWidth, 0)),
+        caption: str(raw.caption, ''),
+      };
+    }
+    case 'link':
+      return { ...base, type: 'link', url: str(raw.url, ''), title: str(raw.title, ''), description: str(raw.description, '') };
+    case 'checklist': {
+      const items: ChecklistItem[] = Array.isArray(raw.items)
+        ? raw.items
+            .filter(isObj)
+            .map((it) => ({ id: str(it.id, newId()), text: str(it.text, ''), done: it.done === true, indent: it.indent === 1 ? 1 : 0 }))
+        : [];
+      if (items.length === 0) items.push(createChecklistItem());
+      return {
+        ...base,
+        type: 'checklist',
+        title: str(raw.title, ''),
+        items,
+        fontSize: num(raw.fontSize, 15),
+        fontFamily: str(raw.fontFamily, DEFAULT_FONT),
+        textColor: str(raw.textColor, '#1f2430'),
+        frame: raw.frame === 'box' ? 'box' : 'none',
+        color: str(raw.color, '#ffffff'),
+        showProgress: raw.showProgress !== false,
+      };
+    }
+    case 'shape':
+      return {
+        ...base,
+        type: 'shape',
+        kind: raw.kind === 'ellipse' ? 'ellipse' : 'rect',
+        fill: str(raw.fill, 'transparent'),
+        stroke: str(raw.stroke, '#3b82f6'),
+        strokeWidth: num(raw.strokeWidth, 2),
+      };
+    case 'stroke': {
+      const pts = Array.isArray(raw.points)
+        ? (raw.points
+            .filter((p) => Array.isArray(p) && p.length >= 2)
+            .map((p) => [num(p[0], 0), num(p[1], 0), Math.min(1, Math.max(0, num(p[2], 0.5)))]) as [number, number, number][])
+        : [];
+      if (pts.length === 0) return null;
+      return {
+        ...base,
+        type: 'stroke',
+        points: pts,
+        color: str(raw.color, '#111111'),
+        size: num(raw.size, 4),
+        opacity: Math.min(1, Math.max(0, num(raw.opacity, 1))),
+        pressureSource: raw.pressureSource === 'pen' ? 'pen' : 'simulated',
+      };
+    }
+    default:
+      // Unknown object types from a newer minor version are dropped but never crash the load.
+      return null;
+  }
+}
+
+function sanitizeCamera(raw: unknown): Camera {
+  if (!isObj(raw)) return { x: 0, y: 0, zoom: 1 };
+  return { x: num(raw.x, 0), y: num(raw.y, 0), zoom: Math.min(16, Math.max(0.02, num(raw.zoom, 1))) };
+}
+
+function sanitizeBoard(raw: unknown): Board | null {
+  if (!isObj(raw) || typeof raw.id !== 'string') return null;
+  const objects = Array.isArray(raw.objects) ? raw.objects.map(sanitizeObject).filter((o): o is BoardObject => o !== null) : [];
+  const t = now();
+  return {
+    id: raw.id,
+    name: str(raw.name, 'Untitled board'),
+    camera: sanitizeCamera(raw.camera),
+    objects,
+    createdAt: str(raw.createdAt, t),
+    updatedAt: str(raw.updatedAt, t),
+  };
+}
+
+/**
+ * Parse project JSON. Throws ProjectFormatError for files we cannot understand.
+ * Files from older format versions are migrated here; files from newer versions are refused
+ * (we must never silently drop data we do not understand).
+ */
+export function parseProject(json: string): Project {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw new ProjectFormatError('File is not valid JSON.');
+  }
+  if (!isObj(raw)) throw new ProjectFormatError('File does not contain a project object.');
+  const version = raw.formatVersion;
+  if (typeof version !== 'number') throw new ProjectFormatError('Missing formatVersion — not an Infinite Canvas project.');
+  if (version > FORMAT_VERSION) {
+    throw new ProjectFormatError(`This file was saved by a newer version (format ${version}). Please update the application.`);
+  }
+  // Migration chain. v1 → v2 needs no structural change: sanitizeObject() supplies the new
+  // defaults (notes become 'box' kind, assets default to {}). Future steps go here in order.
+  const assets: Record<string, Asset> = {};
+  if (isObj(raw.assets)) for (const [id, a] of Object.entries(raw.assets)) { const s = sanitizeAsset(id, a); if (s) assets[id] = s; }
+  const boards = Array.isArray(raw.boards) ? raw.boards.map(sanitizeBoard).filter((b): b is Board => b !== null) : [];
+  if (boards.length === 0) boards.push(createBoard('Main board'));
+  const t = now();
+  const settings = isObj(raw.settings) ? raw.settings : {};
+  return {
+    formatVersion: FORMAT_VERSION,
+    id: str(raw.id, newId()),
+    name: str(raw.name, 'Untitled project'),
+    boards,
+    assets,
+    settings: {
+      grid: settings.grid === 'none' || settings.grid === 'lines' ? settings.grid : 'dots',
+      gridSize: Math.max(4, num(settings.gridSize, DEFAULT_SETTINGS.gridSize)),
+      canvasColor: typeof settings.canvasColor === 'string' ? settings.canvasColor : null,
+      snapToGrid: settings.snapToGrid === true,
+    },
+    createdAt: str(raw.createdAt, t),
+    updatedAt: str(raw.updatedAt, t),
+  };
+}
+
+export function countWords(text: string): number {
+  const m = text.trim().match(/\S+/g);
+  return m ? m.length : 0;
+}

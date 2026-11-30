@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Infinite Canvas — Lite launcher.
+#
+# Runs the app as its own window inside a browser that is ALREADY on your system. Nothing is
+# downloaded, no FUSE, no Node.js: this folder is ~1 MB.
+#
+#   Best:     Chromium-family (Chromium, Chrome, Brave, Edge, Vivaldi, Opera, Thorium, ungoogled…)
+#             → real-file Save/Open (File System Access API), app window without browser chrome.
+#   Fallback: Firefox-family (Firefox, Zen, LibreWolf, Floorp, Waterfox)
+#             → opens in a normal browser window; Save downloads a copy (never overwrites); Open works.
+#
+# Usage:  ./infinite-canvas [--browser /path/to/browser] [--list] [extra browser flags…]
+#         IC_BROWSER=/path/to/browser ./infinite-canvas
+set -uo pipefail
+HERE="$(dirname "$(readlink -f "$0")")"
+INDEX="$HERE/app/index.html"
+PROFILE="${XDG_CONFIG_HOME:-$HOME/.config}/infinite-canvas-lite"
+
+# ---- error reporting that also works when started from the app menu (no terminal) -----------
+fail() {
+  local msg="$1"
+  if [ -t 2 ]; then
+    printf '%s\n' "$msg" >&2
+  elif command -v zenity >/dev/null 2>&1; then
+    zenity --error --width=520 --title="Infinite Canvas" --text="$msg" 2>/dev/null
+  elif command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "Infinite Canvas" --error "$msg" 2>/dev/null
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send -u critical "Infinite Canvas could not start" "$msg"
+  elif command -v xmessage >/dev/null 2>&1; then
+    xmessage -center "$msg"
+  else
+    printf '%s\n' "$msg" >&2
+  fi
+  exit 1
+}
+
+
+# ---- browser discovery -----------------------------------------------------------------------
+CHROMIUM_CMDS=(chromium chromium-browser chrome google-chrome google-chrome-stable google-chrome-beta google-chrome-unstable
+  brave brave-browser brave-browser-stable brave-browser-beta brave-browser-nightly brave-bin
+  microsoft-edge microsoft-edge-stable microsoft-edge-beta microsoft-edge-dev
+  vivaldi vivaldi-stable vivaldi-snapshot opera opera-stable opera-beta
+  thorium-browser thorium ungoogled-chromium chromium-freeworld yandex-browser helium)
+CHROMIUM_FLATPAKS=(org.chromium.Chromium com.google.Chrome com.brave.Browser com.microsoft.Edge com.vivaldi.Vivaldi
+  com.opera.Opera io.github.ungoogled_software.ungoogled_chromium com.github.Eloston.UngoogledChromium net.imput.helium)
+CHROMIUM_PATHS=(/snap/bin/chromium /snap/bin/brave /opt/google/chrome/chrome /opt/brave.com/brave/brave /opt/microsoft/msedge/msedge
+  /opt/vivaldi/vivaldi /usr/lib/chromium/chromium /usr/lib64/chromium-browser/chromium-browser "$HOME/.local/bin/chromium")
+FIREFOX_CMDS=(firefox firefox-esr firefox-bin zen zen-browser librewolf floorp waterfox firefox-developer-edition firefox-nightly)
+FIREFOX_FLATPAKS=(org.mozilla.firefox app.zen_browser.zen io.gitlab.librewolf-community one.ablaze.floorp net.waterfox.waterfox)
+FIREFOX_PATHS=(/snap/bin/firefox /opt/firefox/firefox "$HOME/Applications/zen/zen")
+
+have_flatpak() { command -v flatpak >/dev/null 2>&1 && flatpak info "$1" >/dev/null 2>&1; }
+
+find_in() { # $1 = family (chromium|firefox); prints "command" of the first match
+  local -n cmds="${1^^}_CMDS" fps="${1^^}_FLATPAKS" paths="${1^^}_PATHS"
+  local c
+  for c in "${cmds[@]}"; do command -v "$c" >/dev/null 2>&1 && { echo "$c"; return 0; }; done
+  for c in "${paths[@]}"; do [ -x "$c" ] && { echo "$c"; return 0; }; done
+  for c in "${fps[@]}"; do have_flatpak "$c" && { echo "flatpak run $c"; return 0; }; done
+  # Last resort: whatever the desktop's default browser is, if it's an *.AppImage or unusual name.
+  if command -v xdg-settings >/dev/null 2>&1; then
+    local de; de="$(DISPLAY="${DISPLAY:-:0}" xdg-settings get default-web-browser 2>/dev/null || true)"
+    local f
+    for f in "$HOME/.local/share/applications/$de" "/usr/share/applications/$de" "/var/lib/flatpak/exports/share/applications/$de"; do
+      if [ -f "$f" ]; then
+        local ex; ex="$(grep -m1 '^Exec=' "$f" | sed -e 's/^Exec=//' -e 's/ %[uUfF]//g' -e 's/ @@.*//')"
+        case "$1:$ex" in
+          chromium:*chrom*|chromium:*brave*|chromium:*edge*|chromium:*vivaldi*|chromium:*opera*|chromium:*thorium*) echo "$ex"; return 0 ;;
+          firefox:*firefox*|firefox:*zen*|firefox:*librewolf*|firefox:*floorp*|firefox:*waterfox*) echo "$ex"; return 0 ;;
+        esac
+      fi
+    done
+  fi
+  return 1
+}
+
+if [ "${1:-}" = "--list" ]; then
+  echo "Chromium-family: $(find_in chromium || echo '(none found)')"
+  echo "Firefox-family:  $(find_in firefox  || echo '(none found)')"
+  echo "Default browser: $(DISPLAY="${DISPLAY:-:0}" xdg-settings get default-web-browser 2>/dev/null || echo '?')"
+  exit 0
+fi
+
+[ -f "$INDEX" ] || fail "app/index.html not found next to this script ($HERE). Re-extract the Lite zip, or run ./build-lite.sh in the project root."
+
+BROWSER="${IC_BROWSER:-}"
+if [ "${1:-}" = "--browser" ]; then BROWSER="$2"; shift 2; fi
+FAMILY=""
+if [ -n "$BROWSER" ]; then
+  case "$BROWSER" in *firefox*|*zen*|*librewolf*|*floorp*|*waterfox*|*mozilla*) FAMILY=firefox ;; *) FAMILY=chromium ;; esac
+else
+  if BROWSER="$(find_in chromium)"; then FAMILY=chromium
+  elif BROWSER="$(find_in firefox)"; then FAMILY=firefox
+  fi
+fi
+
+[ -n "$BROWSER" ] || fail "No web browser found to run Infinite Canvas in.
+
+Lite mode borrows a browser engine that is already installed. Please install one of:
+  Chromium / Google Chrome / Brave / Microsoft Edge / Vivaldi   (best: real-file Save/Open)
+  Firefox / Zen / LibreWolf                                     (works; Save downloads a copy)
+
+  Arch / CachyOS:   sudo pacman -S chromium
+  Debian / Mint:    sudo apt install chromium
+  Ubuntu:           sudo snap install chromium
+  Fedora:           sudo dnf install chromium
+  Any distro:       flatpak install flathub org.chromium.Chromium
+
+Or tell me where yours is:   IC_BROWSER=/path/to/browser $0
+Run   $0 --list   to see what was detected.
+
+If you don't want a browser at all, use the full desktop build (run.sh / AppImage) instead."
+
+mkdir -p "$PROFILE"
+WAYLAND_X11=()
+# Pen pressure in Chromium/Firefox is only reliable through X11/XWayland (native Wayland drops
+# pressure or pen events). Pass --ozone-platform=wayland yourself if you want to try it.
+if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] && ! printf '%s\n' "$@" | grep -q -- '--ozone-platform'; then
+  WAYLAND_X11=("--ozone-platform=x11")
+fi
+
+if [ "$FAMILY" = chromium ]; then
+  FLAGS=("--app=file://$INDEX" "--user-data-dir=$PROFILE" "--class=infinite-canvas" "--window-size=1400,900"
+         "--no-first-run" "--no-default-browser-check" "--disable-features=TranslateUI" "${WAYLAND_X11[@]}")
+  # shellcheck disable=SC2086
+  exec $BROWSER "${FLAGS[@]}" "$@"
+else
+  # Firefox family: no --app mode and no File System Access API. Opens in a new window; a notice
+  # inside the app explains that Save produces downloads. Pressure needs MOZ_ENABLE_WAYLAND=0 on Wayland.
+  if [ "${XDG_SESSION_TYPE:-}" = "wayland" ]; then export MOZ_ENABLE_WAYLAND=0; fi
+  # shellcheck disable=SC2086
+  exec $BROWSER --new-window "file://$INDEX?lite=firefox" "$@"
+fi

@@ -1,0 +1,813 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CLIPBOARD_MARKER, useStore, type Tool } from '../store/useStore';
+import type { BoardObject, ObjectId } from '../model/types';
+import {
+  cameraToFit,
+  expandBox,
+  intersects,
+  normalizeBox,
+  screenToWorld,
+  snap,
+  unionBoxes,
+  visibleWorldRect,
+  zoomAround,
+  type Box,
+  type Point,
+} from '../model/geometry';
+import { createChecklist, createLink, createNote, createShape, createStroke, translateObject } from '../model/document';
+import { importDataTransfer, type ImportResult } from './importers';
+import { GridLayer } from './GridLayer';
+import { ObjectView } from './ObjectView';
+import { strokeHit, strokeToPath } from './strokes';
+import { hasRealPressure, isBarrelButton, isEraserButton, PenStats, samplesFromEvent } from './penInput';
+import { ContextMenu, type MenuItem } from '../components/ContextMenu';
+
+type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+type Gesture =
+  | { kind: 'pan'; pointerId: number; startClient: Point; startCam: { x: number; y: number } }
+  | { kind: 'marquee'; pointerId: number; start: Point; current: Point; additive: boolean; base: ObjectId[] }
+  | { kind: 'move'; pointerId: number; start: Point; originals: BoardObject[]; moved: boolean }
+  | { kind: 'resize'; pointerId: number; handle: Handle; id: ObjectId; orig: Box; start: Point; committed: boolean }
+  | { kind: 'draw'; pointerId: number; points: [number, number, number][]; pressureSource: 'pen' | 'simulated' }
+  | { kind: 'create'; pointerId: number; shape: 'rect' | 'ellipse'; start: Point; current: Point }
+  | { kind: 'erase'; pointerId: number; committed: boolean }
+  | { kind: 'pinch' };
+
+export const penStats = new PenStats();
+
+const HANDLE_CURSORS: Record<Handle, string> = {
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+};
+
+export function Canvas() {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const gestureRef = useRef<Gesture | null>(null);
+  const touchesRef = useRef(new Map<number, Point>());
+  const pinchRef = useRef<{ dist: number; mid: Point } | null>(null);
+  const spaceRef = useRef(false);
+  const rafRef = useRef(0);
+
+  const [size, setSize] = useState({ w: 800, h: 600 });
+  const [liveStroke, setLiveStroke] = useState<{ points: [number, number, number][]; pressureSource: 'pen' | 'simulated' } | null>(null);
+  const [marquee, setMarquee] = useState<Box | null>(null);
+  const [creating, setCreating] = useState<Box | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [, bump] = useState(0);
+
+  const board = useStore((s) => s.project.boards.find((b) => b.id === s.boardId) ?? s.project.boards[0]);
+  const settings = useStore((s) => s.project.settings);
+  const selection = useStore((s) => s.selection);
+  const editingId = useStore((s) => s.editingId);
+  const tool = useStore((s) => s.tool);
+  const theme = useStore((s) => s.theme);
+  const pen = useStore((s) => s.pen);
+  const showDiag = useStore((s) => s.showPenDiagnostics);
+
+  const camera = board.camera;
+  const objects = board.objects;
+
+  // --- viewport size -------------------------------------------------------
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => {
+      const r = entry.contentRect;
+      setSize({ w: Math.max(1, r.width), h: Math.max(1, r.height) });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // --- space-to-pan ----------------------------------------------------------
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !isTypingTarget(e.target)) {
+        spaceRef.current = true;
+        e.preventDefault();
+        bump((n) => n + 1);
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        spaceRef.current = false;
+        bump((n) => n + 1);
+      }
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+    };
+  }, []);
+
+  // --- helpers -------------------------------------------------------------
+  const toWorld = useCallback(
+    (clientX: number, clientY: number): Point => {
+      const r = rootRef.current!.getBoundingClientRect();
+      return screenToWorld({ x: clientX - r.left, y: clientY - r.top }, useStore.getState().board().camera);
+    },
+    [],
+  );
+  const toLocal = (clientX: number, clientY: number): Point => {
+    const r = rootRef.current!.getBoundingClientRect();
+    return { x: clientX - r.left, y: clientY - r.top };
+  };
+
+  const objectAt = (target: EventTarget | null): BoardObject | null => {
+    const el = (target as HTMLElement | null)?.closest?.('[data-oid]') as HTMLElement | null;
+    if (!el) return null;
+    const id = el.dataset.oid!;
+    return useStore.getState().board().objects.find((o) => o.id === id) ?? null;
+  };
+
+  const effectiveTool = (e: React.PointerEvent): Tool => {
+    const s = useStore.getState();
+    if (e.pointerType === 'pen') {
+      if (isEraserButton(e.nativeEvent)) return 'eraser';
+      if (isBarrelButton(e.nativeEvent)) return 'hand';
+      if (s.pen.penAlwaysDraws && s.tool === 'select') return 'pen';
+    }
+    return s.tool;
+  };
+
+  // --- wheel: zoom (ctrl/pinch) or pan ---------------------------------------
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const s = useStore.getState();
+      const cam = s.board().camera;
+      const r = el.getBoundingClientRect();
+      const anchor = { x: e.clientX - r.left, y: e.clientY - r.top };
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
+        s.setCamera(zoomAround(cam, factor, anchor));
+      } else {
+        const k = e.deltaMode === 1 ? 20 : 1;
+        const dx = (e.shiftKey ? e.deltaY : e.deltaX) * k;
+        const dy = (e.shiftKey ? 0 : e.deltaY) * k;
+        s.setCamera({ ...cam, x: cam.x - dx, y: cam.y - dy });
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // --- pointer down ----------------------------------------------------------
+  const onPointerDown = (e: React.PointerEvent) => {
+    const s = useStore.getState();
+    setMenu(null);
+    if (e.pointerType === 'pen') penStats.push(e.nativeEvent, 1);
+
+    // Touch: one finger pans, two fingers pinch-zoom.
+    if (e.pointerType === 'touch') {
+      touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      rootRef.current!.setPointerCapture(e.pointerId);
+      if (touchesRef.current.size === 2) {
+        const [a, b] = [...touchesRef.current.values()];
+        pinchRef.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+        gestureRef.current = { kind: 'pinch' };
+      } else {
+        gestureRef.current = { kind: 'pan', pointerId: e.pointerId, startClient: { x: e.clientX, y: e.clientY }, startCam: { x: s.board().camera.x, y: s.board().camera.y } };
+      }
+      return;
+    }
+
+    if (e.button === 2) return; // context menu handled separately
+
+    const t = effectiveTool(e);
+    const world = toWorld(e.clientX, e.clientY);
+    const capture = () => rootRef.current!.setPointerCapture(e.pointerId);
+
+    if (e.button === 1 || spaceRef.current || t === 'hand') {
+      capture();
+      gestureRef.current = { kind: 'pan', pointerId: e.pointerId, startClient: { x: e.clientX, y: e.clientY }, startCam: { x: s.board().camera.x, y: s.board().camera.y } };
+      e.preventDefault();
+      return;
+    }
+
+    if (t === 'pen') {
+      capture();
+      const pressureSource = hasRealPressure(e.nativeEvent) ? 'pen' : 'simulated';
+      penStats.reset();
+      const points: [number, number, number][] = [[world.x, world.y, pressureSource === 'pen' ? e.pressure : 0.5]];
+      gestureRef.current = { kind: 'draw', pointerId: e.pointerId, points, pressureSource };
+      setLiveStroke({ points, pressureSource });
+      if (s.selection.length) s.setSelection([]);
+      s.setEditing(null);
+      e.preventDefault();
+      return;
+    }
+
+    if (t === 'eraser') {
+      capture();
+      gestureRef.current = { kind: 'erase', pointerId: e.pointerId, committed: false };
+      eraseAt(world);
+      e.preventDefault();
+      return;
+    }
+
+    if (t === 'rect' || t === 'ellipse') {
+      capture();
+      gestureRef.current = { kind: 'create', pointerId: e.pointerId, shape: t, start: world, current: world };
+      s.setEditing(null);
+      e.preventDefault();
+      return;
+    }
+
+    if (t === 'note' || t === 'text') {
+      const g = settings.snapToGrid ? settings.gridSize : 1;
+      const note = createNote(snap(world.x, g), snap(world.y, g), { kind: t === 'note' ? 'box' : 'text' });
+      s.addObjects([note], true);
+      s.setTool('select'); // setTool clears editing, so switch tools BEFORE entering edit mode
+      s.setEditing(note.id);
+      e.preventDefault();
+      return;
+    }
+
+    if (t === 'checklist') {
+      const list = createChecklist(world.x, world.y);
+      s.addObjects([list], true);
+      s.setTool('select');
+      s.setEditing(list.id);
+      e.preventDefault();
+      return;
+    }
+
+    if (t === 'link') {
+      const link = createLink(world.x, world.y);
+      s.addObjects([link], true);
+      s.setTool('select');
+      s.setEditing(link.id);
+      e.preventDefault();
+      return;
+    }
+
+    // ---- select tool
+    const handleEl = (e.target as HTMLElement).closest?.('[data-handle]') as HTMLElement | null;
+    if (handleEl && s.selection.length === 1) {
+      const o = s.board().objects.find((x) => x.id === s.selection[0]);
+      if (o && !o.locked) {
+        capture();
+        gestureRef.current = { kind: 'resize', pointerId: e.pointerId, handle: handleEl.dataset.handle as Handle, id: o.id, orig: { x: o.x, y: o.y, w: o.w, h: o.h }, start: world, committed: false };
+        e.preventDefault();
+        return;
+      }
+    }
+
+    const hit = objectAt(e.target);
+    if (hit) {
+      if (s.editingId === hit.id) return; // let the text editor handle it
+      s.setEditing(null);
+      let sel = s.selection;
+      if (e.shiftKey) {
+        sel = sel.includes(hit.id) ? sel.filter((id) => id !== hit.id) : [...sel, hit.id];
+        s.setSelection(sel);
+      } else if (!sel.includes(hit.id)) {
+        sel = [hit.id];
+        s.setSelection(sel);
+      }
+      capture();
+      const selSet = new Set(sel);
+      const originals = s.board().objects.filter((o) => selSet.has(o.id) && !o.locked);
+      gestureRef.current = { kind: 'move', pointerId: e.pointerId, start: world, originals, moved: false };
+      e.preventDefault();
+      return;
+    }
+
+    // empty canvas → marquee
+    s.setEditing(null);
+    if (!e.shiftKey && s.selection.length) s.setSelection([]);
+    capture();
+    gestureRef.current = { kind: 'marquee', pointerId: e.pointerId, start: world, current: world, additive: e.shiftKey, base: e.shiftKey ? s.selection : [] };
+    e.preventDefault();
+  };
+
+  // --- pointer move ----------------------------------------------------------
+  const onPointerMove = (e: React.PointerEvent) => {
+    const g = gestureRef.current;
+    const s = useStore.getState();
+    if (e.pointerType === 'pen') penStats.push(e.nativeEvent, e.nativeEvent.getCoalescedEvents?.().length ?? 1);
+    if (showDiag && e.pointerType === 'pen' && !g) bump((n) => n + 1);
+    if (!g) return;
+
+    if (g.kind === 'pinch') {
+      if (e.pointerType !== 'touch') return;
+      touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pts = [...touchesRef.current.values()];
+      if (pts.length < 2 || !pinchRef.current) return;
+      const [a, b] = pts;
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const cam = s.board().camera;
+      const anchor = toLocal(mid.x, mid.y);
+      let next = zoomAround(cam, dist / pinchRef.current.dist, anchor);
+      next = { ...next, x: next.x + (mid.x - pinchRef.current.mid.x), y: next.y + (mid.y - pinchRef.current.mid.y) };
+      s.setCamera(next);
+      pinchRef.current = { dist, mid };
+      return;
+    }
+
+    if ('pointerId' in g && g.pointerId !== e.pointerId) return;
+
+    switch (g.kind) {
+      case 'pan': {
+        const cam = s.board().camera;
+        s.setCamera({ ...cam, x: g.startCam.x + (e.clientX - g.startClient.x), y: g.startCam.y + (e.clientY - g.startClient.y) });
+        return;
+      }
+      case 'marquee': {
+        g.current = toWorld(e.clientX, e.clientY);
+        const box = normalizeBox(g.start, g.current);
+        setMarquee(box);
+        const hits = s
+          .board()
+          .objects.filter((o) => intersects(box, o))
+          .map((o) => o.id);
+        const next = g.additive ? Array.from(new Set([...g.base, ...hits])) : hits;
+        if (next.length !== s.selection.length || next.some((id, i) => id !== s.selection[i])) s.setSelection(next);
+        return;
+      }
+      case 'move': {
+        const w = toWorld(e.clientX, e.clientY);
+        let dx = w.x - g.start.x;
+        let dy = w.y - g.start.y;
+        if (!g.moved) {
+          if (Math.hypot(dx, dy) * s.board().camera.zoom < 3) return; // drag threshold
+          g.moved = true;
+          s.commit();
+        }
+        if (settings.snapToGrid && g.originals.length) {
+          const gs = settings.gridSize;
+          const o = g.originals[0];
+          dx = snap(o.x + dx, gs) - o.x;
+          dy = snap(o.y + dy, gs) - o.y;
+        }
+        if (e.shiftKey) {
+          if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+          else dx = 0;
+        }
+        s.replaceObjects(g.originals.map((o) => translateObject(o, dx, dy)));
+        return;
+      }
+      case 'resize': {
+        if (!g.committed) {
+          g.committed = true;
+          s.commit();
+        }
+        const w = toWorld(e.clientX, e.clientY);
+        const target = s.board().objects.find((o) => o.id === g.id);
+        // Images keep their aspect ratio unless Shift is held; other objects are free unless Shift is held.
+        const keepRatio = target?.type === 'image' ? !e.shiftKey : e.shiftKey;
+        const box = resizeBox(g.orig, g.handle, w.x - g.start.x, w.y - g.start.y, keepRatio);
+        if (settings.snapToGrid) {
+          const gs = settings.gridSize;
+          box.x = snap(box.x, gs);
+          box.y = snap(box.y, gs);
+          box.w = Math.max(gs, snap(box.w, gs));
+          box.h = Math.max(gs, snap(box.h, gs));
+        }
+        s.updateObjects({ [g.id]: box });
+        return;
+      }
+      case 'draw': {
+        const cam = s.board().camera;
+        const r = rootRef.current!.getBoundingClientRect();
+        for (const ev of samplesFromEvent(e.nativeEvent)) {
+          const p = screenToWorld({ x: ev.clientX - r.left, y: ev.clientY - r.top }, cam);
+          const pressure = g.pressureSource === 'pen' ? ev.pressure : 0.5;
+          const last = g.points[g.points.length - 1];
+          if (last && Math.abs(last[0] - p.x) < 0.01 && Math.abs(last[1] - p.y) < 0.01) continue;
+          g.points.push([p.x, p.y, pressure]);
+        }
+        if (!rafRef.current) {
+          rafRef.current = requestAnimationFrame(() => {
+            rafRef.current = 0;
+            setLiveStroke({ points: g.points.slice(), pressureSource: g.pressureSource });
+          });
+        }
+        return;
+      }
+      case 'create': {
+        g.current = toWorld(e.clientX, e.clientY);
+        let box = normalizeBox(g.start, g.current);
+        if (e.shiftKey) {
+          const d = Math.max(box.w, box.h);
+          box = { x: g.current.x < g.start.x ? g.start.x - d : g.start.x, y: g.current.y < g.start.y ? g.start.y - d : g.start.y, w: d, h: d };
+        }
+        setCreating(box);
+        return;
+      }
+      case 'erase': {
+        for (const ev of samplesFromEvent(e.nativeEvent)) eraseAt(toWorld(ev.clientX, ev.clientY));
+        return;
+      }
+    }
+  };
+
+  // --- pointer up / cancel ---------------------------------------------------
+  const finish = (e: React.PointerEvent) => {
+    const g = gestureRef.current;
+    const s = useStore.getState();
+    if (e.pointerType === 'touch') {
+      touchesRef.current.delete(e.pointerId);
+      if (touchesRef.current.size < 2) pinchRef.current = null;
+      if (touchesRef.current.size === 0) gestureRef.current = null;
+      else if (touchesRef.current.size === 1) {
+        const [[id, p]] = [...touchesRef.current.entries()];
+        gestureRef.current = { kind: 'pan', pointerId: id, startClient: p, startCam: { x: s.board().camera.x, y: s.board().camera.y } };
+      }
+      return;
+    }
+    if (!g || !('pointerId' in g) || g.pointerId !== e.pointerId) return;
+    gestureRef.current = null;
+    try {
+      rootRef.current!.releasePointerCapture(e.pointerId);
+    } catch {
+      /* already released */
+    }
+
+    switch (g.kind) {
+      case 'marquee':
+        setMarquee(null);
+        break;
+      case 'draw': {
+        if (rafRef.current) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = 0;
+        }
+        setLiveStroke(null);
+        if (g.points.length >= 1) {
+          const sz = s.pen.size;
+          const stroke = createStroke(g.points.length === 1 ? [g.points[0], [g.points[0][0] + 0.1, g.points[0][1], g.points[0][2]]] : g.points, {
+            color: s.pen.color,
+            size: sz,
+            opacity: s.pen.opacity,
+            pressureSource: g.pressureSource,
+          });
+          s.addObjects([stroke], false);
+        }
+        break;
+      }
+      case 'create': {
+        setCreating(null);
+        let box = normalizeBox(g.start, g.current);
+        if (box.w < 4 && box.h < 4) box = { x: g.start.x, y: g.start.y, w: 160, h: 100 };
+        const shape = createShape(box, g.shape, { stroke: theme === 'dark' ? '#93c5fd' : '#3b82f6' });
+        s.addObjects([shape], true);
+        s.setTool('select');
+        break;
+      }
+      case 'move':
+      case 'resize':
+      case 'erase':
+      case 'pan':
+        break;
+    }
+  };
+
+  const eraseAt = (world: Point) => {
+    const s = useStore.getState();
+    const radius = Math.max(6, s.pen.size) / s.board().camera.zoom;
+    // Milestone 1: the eraser removes whole strokes. Partial (segment) erasing arrives in Milestone 4.
+    const victims = s
+      .board()
+      .objects.filter((o): o is Extract<BoardObject, { type: 'stroke' }> => o.type === 'stroke' && !o.locked && strokeHit(o, world, radius))
+      .map((o) => o.id);
+    if (!victims.length) return;
+    const g = gestureRef.current;
+    const alreadyCommitted = g?.kind === 'erase' && g.committed;
+    if (g?.kind === 'erase') g.committed = true;
+    s.deleteObjects(victims, !alreadyCommitted);
+  };
+
+  // --- double click: edit note / create note ---------------------------------
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const s = useStore.getState();
+    if (s.tool !== 'select') return;
+    // Pointer capture during the preceding click retargets dblclick to the root; hit-test by position instead.
+    const hit = objectAt(document.elementFromPoint(e.clientX, e.clientY));
+    if (hit?.type === 'note' || hit?.type === 'link' || hit?.type === 'checklist') {
+      if (hit.locked) return;
+      s.setSelection([hit.id]);
+      s.commit();
+      s.setEditing(hit.id);
+      return;
+    }
+    if (!hit) {
+      const w = toWorld(e.clientX, e.clientY);
+      const g = settings.snapToGrid ? settings.gridSize : 1;
+      const note = createNote(snap(w.x - 8, g), snap(w.y - 16, g), { kind: 'text' });
+      s.addObjects([note], true);
+      s.setEditing(note.id);
+    }
+  };
+
+  // --- context menu ----------------------------------------------------------
+  const onContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const s = useStore.getState();
+    const hit = objectAt(document.elementFromPoint(e.clientX, e.clientY) ?? e.target);
+    const local = toLocal(e.clientX, e.clientY);
+    if (hit) {
+      const ids = s.selection.includes(hit.id) ? s.selection : [hit.id];
+      if (!s.selection.includes(hit.id)) s.setSelection([hit.id]);
+      const anyLocked = s.board().objects.some((o) => ids.includes(o.id) && o.locked);
+      const extra: MenuItem[] = [];
+      if (hit.type === 'link') {
+        extra.push(
+          { label: 'Open link in browser', disabled: !hit.url, onSelect: () => void s.platform.openExternal(hit.url) },
+          { label: 'Edit link…', onSelect: () => { s.commit(); s.setEditing(hit.id); } },
+          { label: 'Copy URL', disabled: !hit.url, onSelect: () => void navigator.clipboard?.writeText(hit.url) },
+          { separator: true },
+        );
+      }
+      if (hit.type === 'checklist') {
+        const allDone = hit.items.every((i) => i.done);
+        extra.push(
+          { label: allDone ? 'Uncheck all' : 'Check all', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { items: hit.items.map((i) => ({ ...i, done: !allDone })) } }); } },
+          { label: 'Remove completed items', disabled: !hit.items.some((i) => i.done) || hit.items.every((i) => i.done), onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { items: hit.items.filter((i) => !i.done) } }); } },
+          { separator: true },
+        );
+      }
+      if (hit.type === 'image') {
+        const asset = hit.assetId ? s.project.assets[hit.assetId] : undefined;
+        extra.push(
+          { label: 'Reset to original size', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { w: hit.naturalW, h: hit.naturalH } }); } },
+          { label: asset ? 'Export original image…' : 'Open image source', onSelect: () => (asset ? void s.platform.exportDataUrl(asset.data, asset.name) : hit.src && void s.platform.openExternal(hit.src)) },
+          { separator: true },
+        );
+      }
+      setMenu({
+        x: local.x,
+        y: local.y,
+        items: [
+          ...extra,
+          { label: 'Duplicate', shortcut: 'Ctrl+D', onSelect: () => s.duplicateSelection() },
+          { label: 'Copy', shortcut: 'Ctrl+C', onSelect: () => s.copySelection() },
+          { label: anyLocked ? 'Unlock' : 'Lock', shortcut: 'Ctrl+L', onSelect: () => s.toggleLock(ids) },
+          { separator: true },
+          { label: 'Bring to front', shortcut: 'Ctrl+Shift+]', onSelect: () => s.bringForward(ids, true) },
+          { label: 'Bring forward', shortcut: 'Ctrl+]', onSelect: () => s.bringForward(ids) },
+          { label: 'Send backward', shortcut: 'Ctrl+[', onSelect: () => s.sendBackward(ids) },
+          { label: 'Send to back', shortcut: 'Ctrl+Shift+[', onSelect: () => s.sendBackward(ids, true) },
+          { separator: true },
+          { label: 'Delete', shortcut: 'Del', danger: true, onSelect: () => s.deleteObjects(ids) },
+        ],
+      });
+    } else {
+      const w = toWorld(e.clientX, e.clientY);
+      setMenu({
+        x: local.x,
+        y: local.y,
+        items: [
+          { label: 'New text here', onSelect: () => { const n = createNote(w.x, w.y, { kind: 'text' }); s.addObjects([n]); s.setEditing(n.id); } },
+          { label: 'New box note here', onSelect: () => { const n = createNote(w.x, w.y, { kind: 'box' }); s.addObjects([n]); s.setEditing(n.id); } },
+          { label: 'New checklist here', onSelect: () => { const n = createChecklist(w.x, w.y); s.addObjects([n]); s.setEditing(n.id); } },
+          { label: 'New link here', onSelect: () => { const n = createLink(w.x, w.y); s.addObjects([n]); s.setEditing(n.id); } },
+          { label: 'Paste', shortcut: 'Ctrl+V', disabled: s.clipboard.length === 0, onSelect: () => s.pasteClipboard() },
+          { separator: true },
+          { label: 'Select all', shortcut: 'Ctrl+A', onSelect: () => s.setSelection(s.board().objects.map((o) => o.id)) },
+          { label: 'Zoom to fit', shortcut: 'Shift+1', onSelect: () => zoomToFit() },
+        ],
+      });
+    }
+  };
+
+  // --- drop & paste (files, website images, URLs, text) --------------------------
+  const applyImport = useCallback((r: ImportResult) => {
+    const s = useStore.getState();
+    if (r.projectJson !== undefined) {
+      if (!s.dirty || window.confirm('Open this project file? Unsaved changes in the current project will be discarded (autosave keeps a recovery copy).')) {
+        try {
+          s.loadProjectFromJson(r.projectJson, null);
+          s.setToast('Project opened from dropped file');
+        } catch (e) {
+          window.alert(String((e as Error).message ?? e));
+        }
+      }
+      return;
+    }
+    if (r.objects.length) {
+      s.addObjects(r.objects, true);
+      s.setTool('select');
+    }
+    if (r.notes.length) s.setToast(r.notes[0]);
+    else if (!r.objects.length) s.setToast('Nothing importable was dropped');
+  }, []);
+
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    const at = toWorld(e.clientX, e.clientY);
+    void importDataTransfer(e.dataTransfer, at).then(applyImport).catch((err) => useStore.getState().setToast(`Import failed: ${String(err)}`));
+  };
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (isTypingTarget(e.target) || !e.clipboardData) return;
+      const s = useStore.getState();
+      const text = e.clipboardData.getData('text/plain');
+      // Our own objects (copied with Ctrl+C) win over the plain-text mirror we wrote.
+      if ((text.startsWith(CLIPBOARD_MARKER) || (!text && e.clipboardData.files.length === 0)) && s.clipboard.length) {
+        e.preventDefault();
+        s.pasteClipboard();
+        return;
+      }
+      e.preventDefault();
+      const at = viewportApi.centerWorld();
+      void importDataTransfer(e.clipboardData, { x: at.x - 120, y: at.y - 60 }).then((r) => {
+        if (!r.objects.length && !r.projectJson && s.clipboard.length) s.pasteClipboard();
+        else applyImport(r);
+      });
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [applyImport]);
+
+  const zoomToFit = useCallback(() => {
+    const s = useStore.getState();
+    const box = unionBoxes(s.board().objects.map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h })));
+    if (box) s.setCamera(cameraToFit(box, size.w, size.h));
+    else s.setCamera({ x: size.w / 2, y: size.h / 2, zoom: 1 });
+  }, [size]);
+
+  // Expose viewport-dependent actions to the keyboard hook / toolbar.
+  useEffect(() => {
+    viewportApi.zoomToFit = zoomToFit;
+    viewportApi.zoomToSelection = () => {
+      const s = useStore.getState();
+      const sel = new Set(s.selection);
+      const box = unionBoxes(s.board().objects.filter((o) => sel.has(o.id)).map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h })));
+      if (box) s.setCamera(cameraToFit(box, size.w, size.h, 120));
+    };
+    viewportApi.zoomBy = (f) => {
+      const s = useStore.getState();
+      s.setCamera(zoomAround(s.board().camera, f, { x: size.w / 2, y: size.h / 2 }));
+    };
+    viewportApi.resetZoom = () => {
+      const s = useStore.getState();
+      const cam = s.board().camera;
+      const centre = screenToWorld({ x: size.w / 2, y: size.h / 2 }, cam);
+      s.setCamera({ zoom: 1, x: size.w / 2 - centre.x, y: size.h / 2 - centre.y });
+    };
+    viewportApi.centerWorld = () => ({ x: (size.w / 2 - camera.x) / camera.zoom, y: (size.h / 2 - camera.y) / camera.zoom });
+  }, [zoomToFit, size, camera]);
+
+  // --- culling -----------------------------------------------------------------
+  const visible = useMemo(() => {
+    const rect = expandBox(visibleWorldRect(camera, size.w, size.h), 200 / camera.zoom);
+    return objects.filter((o) => intersects(rect, o));
+  }, [objects, camera, size]);
+
+  const selSet = useMemo(() => new Set(selection), [selection]);
+  const selectionBox = useMemo(() => unionBoxes(objects.filter((o) => selSet.has(o.id)).map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h }))), [objects, selSet]);
+  const single = selection.length === 1 ? objects.find((o) => o.id === selection[0]) : undefined;
+
+  const cursor = (() => {
+    const g = gestureRef.current;
+    if (g?.kind === 'pan' || spaceRef.current || tool === 'hand') return g?.kind === 'pan' ? 'grabbing' : 'grab';
+    if (tool === 'pen') return 'crosshair';
+    if (tool === 'eraser') return 'cell';
+    if (tool === 'rect' || tool === 'ellipse' || tool === 'note') return 'crosshair';
+    return 'default';
+  })();
+
+  const dark = theme === 'dark';
+  const hs = 8 / camera.zoom; // handle size in world units
+
+  return (
+    <div
+      ref={rootRef}
+      className="canvas-root"
+      style={{ cursor, background: settings.canvasColor ?? undefined, touchAction: 'none' }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+      onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        if (!dragOver) setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+      }}
+      onDrop={onDrop}
+    >
+      <GridLayer camera={camera} width={size.w} height={size.h} grid={settings.grid} gridSize={settings.gridSize} dark={dark} />
+
+      <div className="world" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})` }}>
+        {visible.map((o) => (
+          <ObjectView key={o.id} object={o} selected={selSet.has(o.id)} editing={editingId === o.id} zoom={camera.zoom} />
+        ))}
+
+        {liveStroke && liveStroke.points.length > 0 && (
+          <svg className="live-stroke" style={{ overflow: 'visible' }}>
+            <path
+              d={strokeToPath(liveStroke.points, { size: pen.size, pressureSource: liveStroke.pressureSource, streamline: pen.streamline, live: true })}
+              fill={pen.color}
+              fillOpacity={pen.opacity}
+            />
+          </svg>
+        )}
+
+        {creating && <div className={`creating creating-${tool}`} style={{ transform: `translate(${creating.x}px, ${creating.y}px)`, width: creating.w, height: creating.h, borderWidth: 2 / camera.zoom }} />}
+
+        {marquee && <div className="marquee" style={{ transform: `translate(${marquee.x}px, ${marquee.y}px)`, width: marquee.w, height: marquee.h, borderWidth: 1 / camera.zoom }} />}
+
+        {selectionBox && !editingId && (
+          <div className="selection-box" style={{ transform: `translate(${selectionBox.x}px, ${selectionBox.y}px)`, width: selectionBox.w, height: selectionBox.h, borderWidth: 1.5 / camera.zoom }}>
+            {single && single.type !== 'stroke' && !single.locked &&
+              ((single.type === 'checklist' ? ['e', 'w'] : ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) as Handle[]).map((h) => (
+                <div
+                  key={h}
+                  data-handle={h}
+                  className="handle"
+                  style={{
+                    width: hs,
+                    height: hs,
+                    borderWidth: 1.5 / camera.zoom,
+                    cursor: HANDLE_CURSORS[h],
+                    left: h.includes('w') ? -hs / 2 : h.includes('e') ? selectionBox.w - hs / 2 : selectionBox.w / 2 - hs / 2,
+                    top: h.includes('n') ? -hs / 2 : h.includes('s') ? selectionBox.h - hs / 2 : selectionBox.h / 2 - hs / 2,
+                  }}
+                />
+              ))}
+            {single?.locked && <div className="lock-badge" style={{ fontSize: 10 / camera.zoom, padding: `${2 / camera.zoom}px ${5 / camera.zoom}px` }}>LOCKED</div>}
+          </div>
+        )}
+      </div>
+
+      {dragOver && <div className="drop-overlay">Drop to add to the board</div>}
+
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+
+      {objects.length === 0 && !liveStroke && (
+        <div className="empty-hint">
+          <h2>Your board is empty</h2>
+          <p>Double-click anywhere to write. Drag images or links from your file manager or browser straight onto the board, or paste them. Press <kbd>P</kbd> for the pen, <kbd>R</kbd> for a rectangle, <kbd>Space</kbd>+drag or middle-mouse to pan, <kbd>Ctrl</kbd>+scroll to zoom.</p>
+          <p className="muted">Using a graphics tablet? Just start drawing — the pen always draws while the Select tool is active. Open <strong>Pen diagnostics</strong> in the top bar to check pressure.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Imperative hooks the toolbar and shortcuts use for viewport-size-dependent actions. */
+export const viewportApi: {
+  zoomToFit: () => void;
+  zoomToSelection: () => void;
+  zoomBy: (factor: number) => void;
+  resetZoom: () => void;
+  centerWorld: () => Point;
+} = {
+  zoomToFit: () => {},
+  zoomToSelection: () => {},
+  zoomBy: () => {},
+  resetZoom: () => {},
+  centerWorld: () => ({ x: 0, y: 0 }),
+};
+
+export function isTypingTarget(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
+export function resizeBox(orig: Box, handle: Handle, dx: number, dy: number, keepRatio: boolean): Box {
+  const MIN = 16;
+  let { x, y, w, h } = orig;
+  if (handle.includes('e')) w = Math.max(MIN, orig.w + dx);
+  if (handle.includes('s')) h = Math.max(MIN, orig.h + dy);
+  if (handle.includes('w')) {
+    w = Math.max(MIN, orig.w - dx);
+    x = orig.x + orig.w - w;
+  }
+  if (handle.includes('n')) {
+    h = Math.max(MIN, orig.h - dy);
+    y = orig.y + orig.h - h;
+  }
+  if (keepRatio && handle.length === 2) {
+    const ratio = orig.w / orig.h;
+    if (w / h > ratio) w = h * ratio;
+    else h = w / ratio;
+    if (handle.includes('w')) x = orig.x + orig.w - w;
+    if (handle.includes('n')) y = orig.y + orig.h - h;
+  }
+  return { x, y, w, h };
+}

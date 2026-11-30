@@ -1,0 +1,67 @@
+# Builds every download and attaches it to a GitHub Release whenever you push a tag like v0.1.0.
+#   git tag v0.1.0 && git push origin v0.1.0
+# Produces: portable tar.gz, AppImage, .deb, .rpm, Lite zip, SHA256SUMS.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04      # oldest glibc we build against → runs on Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
+
+      - name: Install & test the app
+        working-directory: app
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vitest run
+
+      - name: Install desktop deps
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Portable tar.gz + Lite zip
+        run: |
+          ./build-portable.sh
+          ./build-lite.sh
+
+      - name: AppImage, deb, rpm
+        working-directory: desktop
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq rpm
+          npx electron-builder --linux AppImage deb rpm --publish never
+          cp release/*.AppImage release/*.deb release/*.rpm ../release/
+
+      - name: Checksums
+        working-directory: release
+        run: |
+          rm -rf InfiniteCanvas infinite-canvas-lite-*/ || true
+          sha256sum * > SHA256SUMS.txt
+          ls -la
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
+          body: |
+            ## Downloads
+            | File | For |
+            |---|---|
+            | `InfiniteCanvas-*-linux-x64.tar.gz` | **Any Linux** — extract, run `./InfiniteCanvas/start`, `./InfiniteCanvas/install.sh` for the menu. No FUSE/root needed. |
+            | `Infinite Canvas-*.AppImage` | Any Linux with FUSE 2 (`libfuse2`) |
+            | `*.deb` | Ubuntu / Debian / Mint / Pop!_OS |
+            | `*.rpm` | Fedora / openSUSE |
+            | `infinite-canvas-lite-*.zip` | ~1 MB, runs inside an installed Chromium/Chrome/Brave |
+
+            Verify: `sha256sum -c SHA256SUMS.txt`

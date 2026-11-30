@@ -1,0 +1,120 @@
+# 04 — Database and Project-File Design
+
+## Goals
+- Local-first, no account, works offline.
+- Human-readable, diff-able, recoverable with a text editor if everything else fails.
+- Portable: a project folder can be zipped and moved between machines/distros.
+- Versioned with explicit migrations; never silently drop content.
+- Corruption-resistant writes with rotating backups.
+
+## On-disk layout (target, from Milestone 5 when media arrives)
+
+```
+My Story.icanvas/                  ← a project is a FOLDER (bundle)
+├── project.icanvas.json           ← boards, objects, settings (this format, below)
+├── assets/
+│   ├── 3f9a…c2.png                ← content-addressed (SHA-256 prefix) copies of imported media
+│   └── 8b12…77.mp3
+├── thumbnails/                    ← optional, regenerable
+├── .backups/
+│   ├── project.icanvas.json.bak1  ← rotated on every explicit save (3 kept)
+│   └── …
+└── index.sqlite                   ← OPTIONAL, regenerable full-text search index (M6)
+```
+
+Today the app writes a single `*.icanvas.json` file; images are embedded in `assets` as data URLs
+(content-addressed, garbage-collected on save, >8 MB rasters downscaled to 4096 px). This keeps a
+project fully portable as one file. Milestone 7 moves large assets into the `assets/` folder below
+using the same ids, so no object changes. The file is the
+same document that will later live inside the bundle, so no migration is needed for the move.
+
+**Rule: no absolute paths inside the JSON.** Media is referenced as `asset:<hash>.<ext>` and
+resolved relative to the bundle. Where the user *chooses* to link a file rather than import it, the
+path is stored relative to the bundle when possible and flagged `external: true`; a missing external
+file renders a placeholder with "Locate…" instead of breaking the board.
+
+## Why JSON + files, not only SQLite
+SQLite is excellent, but a binary single-file DB is opaque to users, hard to diff/back up
+incrementally, and tempting to corrupt via sync tools. We use SQLite only as a *derived* index for
+search (rebuildable at any time), so losing it costs nothing.
+
+## Format version 2 (implemented; v1 files load via migration)
+
+```jsonc
+{
+  "formatVersion": 2,
+  "id": "nanoid",
+  "name": "Underground World",
+  "createdAt": "ISO-8601", "updatedAt": "ISO-8601",
+  "settings": { "grid": "dots|lines|none", "gridSize": 32, "canvasColor": null, "snapToGrid": false },
+  "assets": { "<id>": { "id": "<id>", "mime": "image/png", "data": "data:image/png;base64,…", "name": "cave.png", "bytes": 12345 } },
+  "boards": [
+    {
+      "id": "nanoid", "name": "Main Story",
+      "camera": { "x": 0, "y": 0, "zoom": 1 },
+      "createdAt": "…", "updatedAt": "…",
+      "objects": [            // array order = z-order (last on top)
+        { "id": "…", "type": "note",  "x": 0, "y": 0, "w": 220, "h": 120, "rotation": 0, "locked": false,
+          "kind": "text|box", "text": "plain text (M3 migrates to rich text)", "color": "#ffffff",
+          "textColor": "#1f2430", "fontSize": 16, "fontFamily": "Inter" },
+        { "id": "…", "type": "image", "x": 0, "y": 0, "w": 480, "h": 320, "rotation": 0, "locked": false,
+          "assetId": "sha256-prefix | null", "src": "https://… | null", "naturalW": 1200, "naturalH": 800,
+          "opacity": 1, "borderWidth": 0, "caption": "" },
+        { "id": "…", "type": "link", "x": 0, "y": 0, "w": 280, "h": 84, "rotation": 0, "locked": false,
+          "url": "https://www.blender.org/", "title": "Blender Official Website", "description": "" },
+        { "id": "…", "type": "checklist", "x": 0, "y": 0, "w": 280, "h": 111, "rotation": 0, "locked": false,
+          "title": "Chapter 1 — to do", "frame": "none|box", "color": "#ffffff", "showProgress": true,
+          "fontSize": 16, "fontFamily": "Inter", "textColor": "#1f2430",
+          "items": [ { "id": "…", "text": "Describe the storm", "done": true, "indent": 0 }, … ] },
+        { "id": "…", "type": "shape", "x": 0, "y": 0, "w": 160, "h": 100, "rotation": 0, "locked": false,
+          "kind": "rect|ellipse", "fill": "transparent", "stroke": "#3b82f6", "strokeWidth": 2 },
+        { "id": "…", "type": "stroke", "x": 0, "y": 0, "w": 0, "h": 0, "rotation": 0, "locked": false,
+          "points": [[x, y, pressure], …], "color": "#1f2937", "size": 4, "opacity": 1,
+          "pressureSource": "pen|simulated" }
+      ]
+    }
+  ]
+}
+```
+
+Units: world pixels at zoom 1. Pressure ∈ [0,1] exactly as the device reported it.
+
+`checklist` was added to v2 without a version bump because it is purely additive: an older build that
+does not know the type drops the object on load (loader rule 3) rather than failing, and all required
+fields are repaired on load (missing `id`s regenerated, non-boolean `done` → false, empty list → one
+blank row). Row height is derived from the content, so `h` is advisory and recomputed after load.
+
+### Planned object types (schema sketch — added with their milestones)
+
+| type | milestone | key fields |
+|---|---|---|
+| `text` (rich) | M3 | `doc` (ProseMirror JSON), `style` (font, size, align, lineHeight), `kind: 'note' \| 'manuscript'` |
+| `image` | M2/M5 | `asset`, `naturalW/H`, `crop {x,y,w,h}`, `opacity`, `border`, `caption` |
+| `connector` | M2 | `from {objectId, anchor}`, `to {…}`, `style: straight\|curved\|elbow`, `arrows`, `label`, `dash` |
+| `group` | M3 | `children: id[]` |
+| `checklist` (extend) | M3 | adds `due`, `priority` per item; `indent` already stored (0–3) |
+| `link` | M5 | `url`, `title`, `description`, `icon asset`, `thumbnail asset` |
+| `audio` | M5 | `asset`/`external`, `title`, `loop`, `volume` |
+| `boardLink` | M6 | `boardId` |
+| `frame`/template regions | M6 | `title`, `children` |
+
+### Loading rules (implemented in `model/document.ts`)
+1. Not JSON / no `formatVersion` → refuse with a clear message.
+2. `formatVersion` **greater** than ours → refuse ("saved by a newer version") — never load-and-lose.
+3. Older version → run the migration chain, then validate.
+4. Per-object sanitising: missing numbers get defaults, out-of-range pressure is clamped, unknown
+   object `type`s are dropped **but the file still opens**; an invalid board never prevents the others
+   from loading; zero boards → one empty board is created.
+
+### Writing rules (implemented in `desktop/main.cjs`)
+- Write to `.<name>.tmp-<pid>-<ts>` in the same directory, `fsync`, then `rename` over the target
+  (atomic on POSIX).
+- Before overwriting a user file: rotate `name.bak1 → .bak2 → .bak3`, copy current → `.bak1`.
+- Autosave goes to `$XDG_CONFIG_HOME/infinite-canvas/autosave.icanvas.json` (same atomic write),
+  independent of the user's file; restored on next launch if present.
+
+### IDs
+`nanoid(12)` — collision-safe, URL-safe, short enough to read in a diff.
+
+## Preferences (not part of the project)
+`prefs.json` in userData: theme, pen settings, last location, recent files, window bounds.

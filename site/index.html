@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Infinite Canvas — an infinite whiteboard for stories, drawings and plans</title>
+<meta name="description" content="Free, open-source infinite canvas for Linux: write, draw with pen pressure, plan with checklists, images and links. Local files, no account, works offline.">
+<link rel="icon" href="icon.png">
+<style>
+  :root { --bg:#0f1117; --panel:#171a22; --text:#e6e8ee; --muted:#9aa3b2; --accent:#3b82f6; --accent2:#60c8ff; --border:#262b36; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f6f7f9; --panel:#ffffff; --text:#1f2430; --muted:#6b7280; --border:#e3e6eb; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 16px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 880px; margin: 0 auto; padding: 56px 20px 80px; }
+  header { display:flex; align-items:center; gap:18px; margin-bottom: 28px; }
+  header img { width: 72px; height: 72px; border-radius: 18px; }
+  h1 { font-size: 34px; margin: 0; letter-spacing: -0.01em; }
+  .tag { color: var(--muted); margin: 4px 0 0; }
+  .lead { font-size: 18px; color: var(--muted); max-width: 640px; }
+  .cta { display:flex; flex-wrap:wrap; gap: 12px; margin: 28px 0 10px; }
+  .btn { display:inline-flex; align-items:center; gap:8px; padding: 12px 18px; border-radius: 10px; font-weight: 600; text-decoration:none; border:1px solid var(--border); color: var(--text); background: var(--panel); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color:#fff; }
+  .btn small { font-weight: 400; color: inherit; opacity: .8; }
+  .hint { color: var(--muted); font-size: 14px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 36px 0; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; }
+  table { width:100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align:left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  code { background: var(--panel); border:1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
+  pre { background: var(--panel); border:1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow:auto; font-size: 13px; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 14px; }
+  a { color: var(--accent2); }
+  svg.inf { width: 100%; max-width: 880px; height: 120px; display:block; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.png" alt="">
+    <div>
+      <h1>Infinite Canvas</h1>
+      <p class="tag">An infinite whiteboard for stories, drawings and plans — on Linux, offline, yours.</p>
+    </div>
+  </header>
+
+  <p class="lead">Write long-form text, sketch with real pen pressure, keep checklists, images and links on one endless board. Projects are plain local files. No account, no cloud, no telemetry. Free and open source (MIT).</p>
+
+  <div class="cta">
+    <a class="btn primary" id="dl-portable" href="https://github.com/__REPO__/releases/latest">⬇ Download for Linux <small id="dl-version"></small></a>
+    <a class="btn" href="app/" title="Runs in Chromium, Chrome, Brave or Edge; Firefox works with Save-as-download">▶ Try it in your browser</a>
+    <a class="btn" href="https://github.com/__REPO__">Source on GitHub</a>
+  </div>
+  <p class="hint" id="dl-hint">Portable build (tar.gz, ~100 MB): extract, run <code>./InfiniteCanvas/start</code>, optional <code>./InfiniteCanvas/install.sh</code> for your app menu. No root, no FUSE.</p>
+
+  <div class="grid">
+    <div class="card"><h3>Write</h3><p>Plain text or boxed notes, Inter bundled, per-object fonts and colours. Text stays readable when you switch light/dark.</p></div>
+    <div class="card"><h3>Draw with pressure</h3><p>Huion, Wacom, XP-Pen: real pressure, tilt and eraser via PointerEvents. Built-in pen diagnostics panel.</p></div>
+    <div class="card"><h3>Plan</h3><p>Checklists with indent, progress and check-all. Images by drag &amp; drop or paste, link cards with custom names.</p></div>
+    <div class="card"><h3>Own your files</h3><p>Versioned JSON project files, autosave + crash recovery, atomic writes with rotating backups.</p></div>
+  </div>
+
+  <h2>All downloads</h2>
+  <table id="assets">
+    <tr><th>File</th><th>For</th></tr>
+    <tr><td><a href="https://github.com/__REPO__/releases/latest">See the latest release</a></td><td>Portable tar.gz (any Linux) · AppImage · .deb (Ubuntu/Debian/Mint) · .rpm (Fedora/openSUSE) · Lite zip (~1 MB)</td></tr>
+  </table>
+  <p class="hint">Linux x86-64. Pen pressure requires X11 or XWayland (the app selects it automatically); native Wayland is not yet supported by Chromium for tablets.</p>
+
+  <h2>Quick start</h2>
+  <pre>tar -xzf InfiniteCanvas-*-linux-x64.tar.gz
+./InfiniteCanvas/start          # open the app
+./InfiniteCanvas/install.sh     # add to your application menu</pre>
+
+  <footer>
+    MIT licence · <a href="https://github.com/__REPO__/blob/main/SETUP.md">Setup &amp; troubleshooting</a> · <a href="https://github.com/__REPO__/issues">Report a problem</a>
+  </footer>
+</main>
+<script>
+// Resolve direct download links from the latest GitHub Release (public API, no key needed).
+(async () => {
+  const repo = '__REPO__';
+  if (repo.startsWith('__')) return;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) return;
+    const rel = await r.json();
+    const assets = rel.assets || [];
+    const find = (re) => assets.find((a) => re.test(a.name));
+    const portable = find(/linux-x64\.tar\.gz$/);
+    if (portable) {
+      document.getElementById('dl-portable').href = portable.browser_download_url;
+      document.getElementById('dl-version').textContent = `${rel.tag_name} · ${(portable.size / 1048576).toFixed(0)} MB`;
+    }
+    const rows = [
+      [portable, 'Any Linux — portable folder, no root/FUSE (recommended)'],
+      [find(/\.AppImage$/), 'Any Linux with FUSE 2 (libfuse2)'],
+      [find(/\.deb$/), 'Ubuntu / Debian / Linux Mint / Pop!_OS'],
+      [find(/\.rpm$/), 'Fedora / openSUSE'],
+      [find(/lite.*\.zip$/), 'Lite (~1 MB): runs inside an installed Chromium / Chrome / Brave'],
+      [find(/SHA256SUMS/), 'Checksums'],
+    ].filter(([a]) => a);
+    if (rows.length) {
+      const t = document.getElementById('assets');
+      t.innerHTML = '<tr><th>File</th><th>For</th></tr>' + rows.map(([a, d]) => `<tr><td><a href="${a.browser_download_url}">${a.name}</a> <span class="hint">(${(a.size / 1048576).toFixed(1)} MB)</span></td><td>${d}</td></tr>`).join('');
+    }
+  } catch { /* offline or rate-limited: static links remain */ }
+})();
+</script>
+</body>
+</html>
