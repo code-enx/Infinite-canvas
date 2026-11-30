@@ -3,111 +3,180 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Infinite Canvas — an infinite whiteboard for stories, drawings and plans</title>
-<meta name="description" content="Free, open-source infinite canvas for Linux: write, draw with pen pressure, plan with checklists, images and links. Local files, no account, works offline.">
+<title>Infinite Canvas</title>
+<meta name="description" content="An infinite whiteboard for Linux. Write, draw with pen pressure, plan. Offline, local files, open source.">
+<meta property="og:title" content="Infinite Canvas">
+<meta property="og:description" content="An infinite whiteboard for Linux. Write, draw, plan. Offline. Yours.">
+<meta property="og:image" content="https://__REPO_OWNER_LC__.github.io/__REPO_NAME__/shots/overview-dark.webp">
 <link rel="icon" href="icon.png">
 <style>
-  :root { --bg:#0f1117; --panel:#171a22; --text:#e6e8ee; --muted:#9aa3b2; --accent:#3b82f6; --accent2:#60c8ff; --border:#262b36; }
-  @media (prefers-color-scheme: light) { :root { --bg:#f6f7f9; --panel:#ffffff; --text:#1f2430; --muted:#6b7280; --border:#e3e6eb; } }
+  :root {
+    --bg: #0c0e12; --fg: #f2f4f7; --mute: #8b93a1; --line: rgba(255,255,255,.08); --panel: #12151b;
+    --accent: #3b82f6; --max: 1080px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #ffffff; --fg: #111418; --mute: #6b7280; --line: rgba(0,0,0,.08); --panel: #f6f7f9; }
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font: 16px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-  main { max-width: 880px; margin: 0 auto; padding: 56px 20px 80px; }
-  header { display:flex; align-items:center; gap:18px; margin-bottom: 28px; }
-  header img { width: 72px; height: 72px; border-radius: 18px; }
-  h1 { font-size: 34px; margin: 0; letter-spacing: -0.01em; }
-  .tag { color: var(--muted); margin: 4px 0 0; }
-  .lead { font-size: 18px; color: var(--muted); max-width: 640px; }
-  .cta { display:flex; flex-wrap:wrap; gap: 12px; margin: 28px 0 10px; }
-  .btn { display:inline-flex; align-items:center; gap:8px; padding: 12px 18px; border-radius: 10px; font-weight: 600; text-decoration:none; border:1px solid var(--border); color: var(--text); background: var(--panel); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color:#fff; }
-  .btn small { font-weight: 400; color: inherit; opacity: .8; }
-  .hint { color: var(--muted); font-size: 14px; }
-  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 36px 0; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
-  .card h3 { margin: 0 0 6px; font-size: 16px; }
-  .card p { margin: 0; color: var(--muted); font-size: 14px; }
-  h2 { font-size: 20px; margin: 40px 0 12px; }
-  table { width:100%; border-collapse: collapse; font-size: 14px; }
-  td, th { text-align:left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; }
-  code { background: var(--panel); border:1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-size: 13px; }
-  pre { background: var(--panel); border:1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow:auto; font-size: 13px; }
-  footer { margin-top: 48px; color: var(--muted); font-size: 14px; }
-  a { color: var(--accent2); }
-  svg.inf { width: 100%; max-width: 880px; height: 120px; display:block; margin: 8px 0 0; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 Inter, -apple-system, "Segoe UI", Roboto, "Noto Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
+  h1, h2 { margin: 0; letter-spacing: -.03em; font-weight: 600; line-height: 1.08; }
+  code { font: 14px/1.6 ui-monospace, "JetBrains Mono", "SF Mono", Menlo, monospace; }
+
+  nav .wrap { height: 68px; display: flex; align-items: center; justify-content: space-between; }
+  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+  nav .brand img { width: 24px; height: 24px; border-radius: 6px; }
+  nav .links { display: flex; gap: 28px; font-size: 14px; color: var(--mute); }
+  nav .links a:hover { color: var(--fg); }
+
+  .hero { padding: 96px 0 72px; text-align: center; }
+  .hero h1 { font-size: clamp(38px, 6.4vw, 72px); max-width: 14ch; margin: 0 auto; }
+  .hero p { font-size: clamp(17px, 1.9vw, 20px); color: var(--mute); margin: 22px auto 36px; max-width: 46ch; }
+  .btns { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; height: 46px; padding: 0 22px; border-radius: 10px; font-size: 15px; font-weight: 500; border: 1px solid var(--line); transition: background .15s, border-color .15s; }
+  .btn:hover { border-color: var(--mute); }
+  .btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .btn.primary:hover { opacity: .9; }
+  .btn .v { font-weight: 400; opacity: .6; font-size: 13px; }
+  .fine { margin-top: 16px; font-size: 13px; color: var(--mute); }
+  .fine a { text-decoration: underline; text-underline-offset: 3px; }
+
+  .frame { margin: 72px auto 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 40px 100px -40px rgba(0,0,0,.55); }
+  .frame img { display: block; width: 100%; height: auto; }
+
+  .facts { padding: 96px 0 24px; }
+  .facts .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  .facts h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+  .facts p { margin: 0; color: var(--mute); font-size: 15px; }
+  @media (max-width: 760px) { .facts .row { grid-template-columns: 1fr; gap: 28px; } }
+
+  .show { padding: 72px 0; }
+  .show .cap { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 20px; gap: 24px; }
+  .show h2 { font-size: clamp(24px, 3vw, 32px); }
+  .show .cap p { margin: 0; color: var(--mute); font-size: 15px; max-width: 40ch; text-align: right; }
+  @media (max-width: 760px) { .show .cap { flex-direction: column; align-items: flex-start; } .show .cap p { text-align: left; } }
+  .show .frame { margin: 0; }
+
+  .download { padding: 96px 0 104px; border-top: 1px solid var(--line); }
+  .download h2 { font-size: clamp(28px, 3.6vw, 40px); }
+  .download .sub { color: var(--mute); margin: 10px 0 36px; font-size: 15px; }
+  .dl { border-top: 1px solid var(--line); }
+  .dl a { display: grid; grid-template-columns: 1.1fr 1.6fr auto auto; gap: 20px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  .dl a:hover { background: var(--panel); margin: 0 -14px; padding-left: 14px; padding-right: 14px; }
+  .dl .name { font-weight: 500; }
+  .dl .name i { font-style: normal; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); margin-left: 10px; }
+  .dl .for, .dl .size { color: var(--mute); }
+  .dl .size { font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
+  .dl .arr { color: var(--mute); }
+  @media (max-width: 760px) { .dl a { grid-template-columns: 1fr auto; } .dl .for, .dl .size { display: none; } }
+  .start { margin-top: 56px; display: grid; grid-template-columns: 1fr 1.6fr; gap: 40px; align-items: start; }
+  .start h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+  .start p { margin: 0; color: var(--mute); font-size: 15px; }
+  pre { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; overflow: auto; position: relative; }
+  pre .cp { position: absolute; top: 10px; right: 10px; font: 12px Inter, system-ui, sans-serif; color: var(--mute); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+  pre .cp:hover { color: var(--fg); }
+  pre code .c { color: var(--mute); }
+  @media (max-width: 760px) { .start { grid-template-columns: 1fr; gap: 20px; } }
+
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; font-size: 13px; color: var(--mute); }
+  footer .wrap { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  footer a:hover { color: var(--fg); }
+  footer .l { display: flex; gap: 22px; }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <img src="icon.png" alt="">
-    <div>
-      <h1>Infinite Canvas</h1>
-      <p class="tag">An infinite whiteboard for stories, drawings and plans — on Linux, offline, yours.</p>
-    </div>
-  </header>
 
-  <p class="lead">Write long-form text, sketch with real pen pressure, keep checklists, images and links on one endless board. Projects are plain local files. No account, no cloud, no telemetry. Free and open source (MIT).</p>
-
-  <div class="cta">
-    <a class="btn primary" id="dl-portable" href="https://github.com/__REPO__/releases/latest">⬇ Download for Linux <small id="dl-version"></small></a>
-    <a class="btn" href="app/" title="Runs in Chromium, Chrome, Brave or Edge; Firefox works with Save-as-download">▶ Try it in your browser</a>
-    <a class="btn" href="https://github.com/__REPO__">Source on GitHub</a>
+<nav><div class="wrap">
+  <a class="brand" href="#"><img src="icon.png" alt="">Infinite Canvas</a>
+  <div class="links">
+    <a href="#download">Download</a>
+    <a href="app/">Web app</a>
+    <a href="https://github.com/__REPO__">GitHub</a>
   </div>
-  <p class="hint" id="dl-hint">Portable build (tar.gz, ~100 MB): extract, run <code>./InfiniteCanvas/start</code>, optional <code>./InfiniteCanvas/install.sh</code> for your app menu. No root, no FUSE.</p>
+</div></nav>
 
-  <div class="grid">
-    <div class="card"><h3>Write</h3><p>Plain text or boxed notes, Inter bundled, per-object fonts and colours. Text stays readable when you switch light/dark.</p></div>
-    <div class="card"><h3>Draw with pressure</h3><p>Huion, Wacom, XP-Pen: real pressure, tilt and eraser via PointerEvents. Built-in pen diagnostics panel.</p></div>
-    <div class="card"><h3>Plan</h3><p>Checklists with indent, progress and check-all. Images by drag &amp; drop or paste, link cards with custom names.</p></div>
-    <div class="card"><h3>Own your files</h3><p>Versioned JSON project files, autosave + crash recovery, atomic writes with rotating backups.</p></div>
+<header class="hero"><div class="wrap">
+  <h1>Think without edges.</h1>
+  <p>An infinite whiteboard for Linux. Write, draw with pen pressure, plan — on one canvas, in files you own.</p>
+  <div class="btns">
+    <a class="btn primary" id="dl-main" href="https://github.com/__REPO__/releases/latest">Download for Linux <span class="v" id="dl-version"></span></a>
+    <a class="btn" href="app/">Open in browser</a>
   </div>
+  <p class="fine">Free and open source · <span id="dl-size">103 MB</span> · <a href="#download">all formats</a></p>
+  <figure class="frame" style="max-width:1080px">
+    <picture>
+      <source srcset="shots/overview-light.webp" media="(prefers-color-scheme: light)">
+      <img src="shots/overview-dark.webp" width="1440" height="900" alt="Infinite Canvas" fetchpriority="high">
+    </picture>
+  </figure>
+</div></header>
 
-  <h2>All downloads</h2>
-  <table id="assets">
-    <tr><th>File</th><th>For</th></tr>
-    <tr><td><a href="https://github.com/__REPO__/releases/latest">See the latest release</a></td><td>Portable tar.gz (any Linux) · AppImage · .deb (Ubuntu/Debian/Mint) · .rpm (Fedora/openSUSE) · Lite zip (~1 MB)</td></tr>
-  </table>
-  <p class="hint">Linux x86-64. Pen pressure requires X11 or XWayland (the app selects it automatically); native Wayland is not yet supported by Chromium for tablets.</p>
+<section class="facts"><div class="wrap"><div class="row">
+  <div><h3>Write</h3><p>Text, note cards, checklists, links and images. Per-object fonts and colours.</p></div>
+  <div><h3>Draw</h3><p>Real pressure and tilt from Huion, Wacom and XP-Pen tablets. The eraser end erases.</p></div>
+  <div><h3>Own</h3><p>Offline. No account. Projects are plain files with autosave and backups. MIT licence.</p></div>
+</div></div></section>
 
-  <h2>Quick start</h2>
-  <pre>tar -xzf InfiniteCanvas-*-linux-x64.tar.gz
-./InfiniteCanvas/start          # open the app
-./InfiniteCanvas/install.sh     # add to your application menu</pre>
+<section class="show"><div class="wrap">
+  <div class="cap"><h2>Ink that responds.</h2><p>Strokes follow your pen's pressure and are stored with it, so they can be restyled later.</p></div>
+  <figure class="frame"><img src="shots/sketch-dark.webp" width="1440" height="900" alt="Pen sketch with pressure-sensitive strokes" loading="lazy"></figure>
+</div></section>
 
-  <footer>
-    MIT licence · <a href="https://github.com/__REPO__/blob/main/SETUP.md">Setup &amp; troubleshooting</a> · <a href="https://github.com/__REPO__/issues">Report a problem</a>
-  </footer>
-</main>
+<section class="show" style="padding-top:0"><div class="wrap">
+  <div class="cap"><h2>Plans beside the work.</h2><p>Checklists, drafts and references on the same board. Zoom from the whole project to a sentence.</p></div>
+  <figure class="frame"><img src="shots/plan-light.webp" width="1440" height="900" alt="Checklist beside note cards" loading="lazy"></figure>
+</div></section>
+
+<section class="download" id="download"><div class="wrap">
+  <h2>Download</h2>
+  <p class="sub"><span id="rel-name">Latest</span> <span id="rel-date"></span> · <a id="rel-notes" href="https://github.com/__REPO__/releases/latest" style="text-decoration:underline;text-underline-offset:3px">release notes</a></p>
+  <div class="dl">
+    <a data-asset="linux-x64.tar.gz" href="https://github.com/__REPO__/releases/latest"><span class="name">Portable<i>Recommended</i></span><span class="for">Any Linux · no root, no FUSE</span><span class="size"></span><span class="arr">↓</span></a>
+    <a data-asset=".deb" href="https://github.com/__REPO__/releases/latest"><span class="name">.deb</span><span class="for">Ubuntu · Debian · Mint · Pop!_OS</span><span class="size"></span><span class="arr">↓</span></a>
+    <a data-asset=".rpm" href="https://github.com/__REPO__/releases/latest"><span class="name">.rpm</span><span class="for">Fedora · openSUSE</span><span class="size"></span><span class="arr">↓</span></a>
+    <a data-asset=".AppImage" href="https://github.com/__REPO__/releases/latest"><span class="name">AppImage</span><span class="for">Requires FUSE 2</span><span class="size"></span><span class="arr">↓</span></a>
+    <a data-asset="lite" href="https://github.com/__REPO__/releases/latest"><span class="name">Lite</span><span class="for">Uses your installed Chromium</span><span class="size"></span><span class="arr">↓</span></a>
+    <a href="https://github.com/__REPO__"><span class="name">Source</span><span class="for">Build it yourself</span><span class="size">MIT</span><span class="arr">→</span></a>
+  </div>
+  <div class="start">
+    <div><h3>Portable build</h3><p>Extract anywhere and run. The last line adds it to your app menu.</p></div>
+    <pre><code>tar -xzf InfiniteCanvas-*-linux-x64.tar.gz
+./InfiniteCanvas/start
+./InfiniteCanvas/install.sh   <span class="c"># optional</span></code></pre>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <span>Infinite Canvas · MIT</span>
+  <span class="l"><a href="https://github.com/__REPO__/blob/main/SETUP.md">Docs</a><a href="https://github.com/__REPO__/releases">Releases</a><a href="https://github.com/__REPO__/issues">Issues</a><a href="https://github.com/__REPO__">GitHub</a></span>
+</div></footer>
+
 <script>
-// Resolve direct download links from the latest GitHub Release (public API, no key needed).
-(async () => {
+(() => {
+  document.querySelectorAll('pre').forEach((pre) => {
+    const b = document.createElement('button'); b.className = 'cp'; b.textContent = 'Copy';
+    b.onclick = async () => { try { await navigator.clipboard.writeText(pre.querySelector('code').innerText.replace(/\s+# optional/, '')); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1200); } catch {} };
+    pre.appendChild(b);
+  });
   const repo = '__REPO__';
   if (repo.startsWith('__')) return;
-  try {
-    const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
-    if (!r.ok) return;
-    const rel = await r.json();
+  const mb = (n) => (n / 1048576).toFixed(0) + ' MB';
+  fetch('https://api.github.com/repos/' + repo + '/releases/latest').then((r) => (r.ok ? r.json() : null)).then((rel) => {
+    if (!rel) return;
     const assets = rel.assets || [];
-    const find = (re) => assets.find((a) => re.test(a.name));
-    const portable = find(/linux-x64\.tar\.gz$/);
-    if (portable) {
-      document.getElementById('dl-portable').href = portable.browser_download_url;
-      document.getElementById('dl-version').textContent = `${rel.tag_name} · ${(portable.size / 1048576).toFixed(0)} MB`;
-    }
-    const rows = [
-      [portable, 'Any Linux — portable folder, no root/FUSE (recommended)'],
-      [find(/\.AppImage$/), 'Any Linux with FUSE 2 (libfuse2)'],
-      [find(/\.deb$/), 'Ubuntu / Debian / Linux Mint / Pop!_OS'],
-      [find(/\.rpm$/), 'Fedora / openSUSE'],
-      [find(/lite.*\.zip$/), 'Lite (~1 MB): runs inside an installed Chromium / Chrome / Brave'],
-      [find(/SHA256SUMS/), 'Checksums'],
-    ].filter(([a]) => a);
-    if (rows.length) {
-      const t = document.getElementById('assets');
-      t.innerHTML = '<tr><th>File</th><th>For</th></tr>' + rows.map(([a, d]) => `<tr><td><a href="${a.browser_download_url}">${a.name}</a> <span class="hint">(${(a.size / 1048576).toFixed(1)} MB)</span></td><td>${d}</td></tr>`).join('');
-    }
-  } catch { /* offline or rate-limited: static links remain */ }
+    const find = (s) => assets.find((a) => a.name.toLowerCase().includes(s.toLowerCase()));
+    const portable = find('linux-x64.tar.gz');
+    document.getElementById('rel-name').textContent = rel.tag_name;
+    if (rel.published_at) document.getElementById('rel-date').textContent = '· ' + new Date(rel.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    document.getElementById('rel-notes').href = rel.html_url;
+    if (portable) { document.getElementById('dl-main').href = portable.browser_download_url; document.getElementById('dl-version').textContent = rel.tag_name; document.getElementById('dl-size').textContent = mb(portable.size); }
+    document.querySelectorAll('.dl a[data-asset]').forEach((row) => {
+      const a = find(row.dataset.asset); if (!a) return;
+      row.href = a.browser_download_url; row.querySelector('.size').textContent = mb(a.size);
+    });
+  }).catch(() => {});
 })();
 </script>
 </body>

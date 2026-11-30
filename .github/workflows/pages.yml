@@ -21,17 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20, cache: npm, cache-dependency-path: app/package-lock.json }
-      - name: Build web app
-        working-directory: app
-        run: npm ci && npm run build
-      - name: Assemble site
-        run: |
-          mkdir -p _site/app
-          cp site/index.html _site/
-          cp desktop/icons/icon.png _site/icon.png
-          cp -r app/dist/* _site/app/
-          # Fill in the repository path so download links point at this repo's releases.
-          sed -i "s#__REPO__#${GITHUB_REPOSITORY}#g" _site/index.html
+      - name: Build site
+        run: cd app && npm ci && cd .. && SKIP_APP_BUILD=0 bash site/build.sh
       - uses: actions/upload-pages-artifact@v3
         with: { path: _site }
   deploy:

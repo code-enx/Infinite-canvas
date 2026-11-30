@@ -5,7 +5,7 @@
   "description": "An infinite whiteboard for writing, drawing, planning and world-building.",
   "license": "MIT",
   "author": "Infinite Canvas contributors <infinitecanvas@example.com>",
-  "homepage": "https://github.com/infinite-canvas/infinite-canvas",
+  "homepage": "https://github.com/code-enx/Infinite-canvas",
   "private": true,
   "main": "main.cjs",
   "scripts": {

@@ -1,4 +1,9 @@
-# Publishing Infinite Canvas so anyone can download it
+# Publishing Infinite Canvas
+
+> **Short version:** after the one-time setup below, every release is one command: `./release.sh`
+> (bumps the version, commits, tags, pushes — GitHub builds and publishes everything).
+> `./release.sh --setup` remembers your login and enables the website; `./release.sh --site` redeploys the website only.
+ so anyone can download it
 
 Everything is prepared; publishing is a one-time GitHub setup plus one command per release.
 Costs nothing. Needs a GitHub account and `git`.
@@ -59,3 +64,47 @@ newest release automatically.
 - [ ] Put your name in `LICENSE` (currently "Infinite Canvas contributors").
 - [ ] Optional: change `appId` (`io.github.infinitecanvas`) in `desktop/package.json` to `io.github.<you>.infinitecanvas`.
 - [ ] The first release should be tagged `v0.1.0` to match `desktop/package.json`.
+
+
+## The website
+
+`site/` is the whole website — one self-contained `index.html`, the icon and `site/shots/*.webp`.
+The Website workflow copies it, adds the live browser build under `/app/`, fills in your repository
+name and deploys it. Download buttons, file names, sizes and the version number are read from your
+latest GitHub Release when the page loads, so you never edit the page for a new version.
+
+Regenerate the screenshots after a visual change (needs the dev server: `./run.sh --dev` or `npm run dev` in `app/`):
+
+```bash
+cd app
+node e2e/shots.mjs http://localhost:5173 ../site/shots
+python3 -c "from PIL import Image; [Image.open(f'../site/shots/{n}.png').convert('RGB').save(f'../site/shots/{n}.webp','WEBP',quality=82,method=6) for n in ['overview-light','overview-dark','sketch-dark','plan-light']]"
+rm ../site/shots/*.png
+```
+
+### Your own domain (optional, ~10 USD/year)
+
+Without a domain the site is `https://<user>.github.io/<repo>/`. To use e.g. `infinitecanvas.app`:
+
+1. Buy the domain (Porkbun, Cloudflare Registrar and Namecheap are cheap and have no upsells).
+2. In the registrar's DNS panel add:
+   - `A` records for the bare domain → `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
+   - `CNAME` record `www` → `<user>.github.io`
+3. Create the file `site/CNAME` containing just the domain (one line, e.g. `infinitecanvas.app`), commit and push.
+   The workflow deploys it with the site; GitHub reads it and serves your domain.
+4. GitHub → Settings → Pages: the domain appears in "Custom domain"; tick **Enforce HTTPS** once the
+   certificate is issued (a few minutes to an hour).
+
+Relative links are used everywhere in `site/index.html`, so it works unchanged on a sub-path or a domain.
+
+### Hosting on Vercel instead (or as well)
+
+The repo contains `vercel.json`, so Vercel needs no configuration:
+
+1. vercel.com → **Add New → Project** → import `Infinite-canvas` from GitHub.
+2. Leave every setting as detected (Framework: Other, Build: `bash site/build.sh`, Output: `_site`) → **Deploy**.
+3. You get `https://infinite-canvas-<something>.vercel.app`; rename it under Settings → Domains, or add your own domain there (Vercel handles DNS instructions and HTTPS).
+
+Every push to `main` redeploys automatically; pull requests get preview URLs. Downloads stay on GitHub
+Releases either way — the page only hosts the site and the browser app (~2.5 MB). You can keep GitHub Pages
+and Vercel both live; they build from the same `site/build.sh`.

@@ -1,5 +1,5 @@
 # Builds every download and attaches it to a GitHub Release whenever you push a tag like v0.1.0.
-#   git tag v0.1.0 && git push origin v0.1.0
+#   ./release.sh        (bumps version, commits, tags, pushes)
 # Produces: portable tar.gz, AppImage, .deb, .rpm, Lite zip, SHA256SUMS.
 name: Release
 
@@ -59,7 +59,7 @@ jobs:
             | File | For |
             |---|---|
             | `InfiniteCanvas-*-linux-x64.tar.gz` | **Any Linux** — extract, run `./InfiniteCanvas/start`, `./InfiniteCanvas/install.sh` for the menu. No FUSE/root needed. |
-            | `Infinite Canvas-*.AppImage` | Any Linux with FUSE 2 (`libfuse2`) |
+            | `InfiniteCanvas-*-linux.AppImage` | Any Linux with FUSE 2 (`libfuse2`) |
             | `*.deb` | Ubuntu / Debian / Mint / Pop!_OS |
             | `*.rpm` | Fedora / openSUSE |
             | `infinite-canvas-lite-*.zip` | ~1 MB, runs inside an installed Chromium/Chrome/Brave |
