@@ -3,7 +3,8 @@
 > **Short version:** after the one-time setup below, every release is one command: `./release.sh`
 > (bumps the version, commits, tags, pushes — GitHub builds and publishes everything).
 > `./release.sh --setup` remembers your login and enables the website; `./release.sh --site` redeploys the website only.
- so anyone can download it
+>
+> For day-to-day website edits and local preview, see [WEBSITE-SETUP.md](WEBSITE-SETUP.md).
 
 Everything is prepared; publishing is a one-time GitHub setup plus one command per release.
 Costs nothing. Needs a GitHub account and `git`.
@@ -73,13 +74,19 @@ The Website workflow copies it, adds the live browser build under `/app/`, fills
 name and deploys it. Download buttons, file names, sizes and the version number are read from your
 latest GitHub Release when the page loads, so you never edit the page for a new version.
 
-Regenerate the screenshots after a visual change (needs the dev server: `./run.sh --dev` or `npm run dev` in `app/`):
+Regenerate the marketing screenshots after a visual change (start Vite in `app/` first). `shots.mjs` captures the overview, feature examples and game-development board:
 
 ```bash
 cd app
 node e2e/shots.mjs http://localhost:5173 ../site/shots
-python3 -c "from PIL import Image; [Image.open(f'../site/shots/{n}.png').convert('RGB').save(f'../site/shots/{n}.webp','WEBP',quality=82,method=6) for n in ['overview-light','overview-dark','sketch-dark','plan-light']]"
-rm ../site/shots/*.png
+python3 - <<'PY'
+from pathlib import Path
+from PIL import Image
+for source in Path('../site/shots').glob('*.png'):
+    target = source.with_suffix('.webp')
+    Image.open(source).convert('RGB').save(target, 'WEBP', quality=84, method=6)
+    source.unlink()
+PY
 ```
 
 ### Your own domain (optional, ~10 USD/year)

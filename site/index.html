@@ -3,180 +3,358 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Infinite Canvas</title>
-<meta name="description" content="An infinite whiteboard for Linux. Write, draw with pen pressure, plan. Offline, local files, open source.">
+<meta name="color-scheme" content="light dark">
+<title>Infinite Canvas — A space for ideas</title>
+<meta name="description" content="A Linux canvas app for notes, checklists, references and pen sketches.">
 <meta property="og:title" content="Infinite Canvas">
-<meta property="og:description" content="An infinite whiteboard for Linux. Write, draw, plan. Offline. Yours.">
-<meta property="og:image" content="https://__REPO_OWNER_LC__.github.io/__REPO_NAME__/shots/overview-dark.webp">
+<meta property="og:description" content="Notes, sketches and plans on one flexible board.">
+<meta property="og:image" content="https://__REPO_OWNER_LC__.github.io/__REPO_NAME__/shots/overview-light.webp">
+<meta name="theme-color" content="#f3f6f8">
 <link rel="icon" href="icon.png">
 <style>
   :root {
-    --bg: #0c0e12; --fg: #f2f4f7; --mute: #8b93a1; --line: rgba(255,255,255,.08); --panel: #12151b;
-    --accent: #3b82f6; --max: 1080px;
+    color-scheme: light;
+    --page: #f3f6f8;
+    --surface: #ffffff;
+    --surface-soft: #f8fafb;
+    --text: #192a3a;
+    --muted: #5f6e7d;
+    --border: #dce3e9;
+    --accent: #2f6b87;
+    --accent-strong: #24566d;
+    --max: 1080px;
+    --download-bg: #ffffff;
+    --download-text: #192a3a;
+    --download-border: #cbd7e0;
   }
-  @media (prefers-color-scheme: light) {
-    :root { --bg: #ffffff; --fg: #111418; --mute: #6b7280; --line: rgba(0,0,0,.08); --panel: #f6f7f9; }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #111922;
+      --surface: #18232e;
+      --surface-soft: #1d2a36;
+      --text: #e8eef3;
+      --muted: #a5b1bc;
+      --border: #33414d;
+      --accent: #8fc0d4;
+      --accent-strong: #abd2e2;
+    }
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 Inter, -apple-system, "Segoe UI", Roboto, "Noto Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.55 Inter, "Segoe UI", Roboto, Arial, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
   a { color: inherit; text-decoration: none; }
-  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
-  h1, h2 { margin: 0; letter-spacing: -.03em; font-weight: 600; line-height: 1.08; }
-  code { font: 14px/1.6 ui-monospace, "JetBrains Mono", "SF Mono", Menlo, monospace; }
+  button { font: inherit; }
+  .wrap { width: min(var(--max), calc(100% - 48px)); margin-inline: auto; }
+  h1, h2, h3, p { margin-top: 0; }
+  h1, h2, h3 { letter-spacing: -.025em; }
+  h1 { margin: 0; font-size: clamp(31px, 4vw, 44px); line-height: 1.12; font-weight: 660; }
+  h2 { margin: 0; font-size: clamp(22px, 2.8vw, 29px); line-height: 1.25; font-weight: 640; }
+  h3 { margin: 0; font-size: 15px; line-height: 1.35; font-weight: 630; }
+  p { color: var(--muted); }
+  code { font: 12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 
-  nav .wrap { height: 68px; display: flex; align-items: center; justify-content: space-between; }
-  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
-  nav .brand img { width: 24px; height: 24px; border-radius: 6px; }
-  nav .links { display: flex; gap: 28px; font-size: 14px; color: var(--mute); }
-  nav .links a:hover { color: var(--fg); }
+  .site-nav { min-height: 60px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .nav-inner { min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+  .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 660; white-space: nowrap; }
+  .brand img { width: 25px; height: 25px; border-radius: 6px; }
+  .nav-links { display: flex; align-items: center; gap: 23px; color: var(--muted); font-size: 13px; }
+  .nav-links a { transition: color .15s ease; }
+  .nav-links a:hover, footer a:hover { color: var(--accent); }
+  .nav-links .nav-download { color: var(--accent); font-weight: 650; }
 
-  .hero { padding: 96px 0 72px; text-align: center; }
-  .hero h1 { font-size: clamp(38px, 6.4vw, 72px); max-width: 14ch; margin: 0 auto; }
-  .hero p { font-size: clamp(17px, 1.9vw, 20px); color: var(--mute); margin: 22px auto 36px; max-width: 46ch; }
-  .btns { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
-  .btn { display: inline-flex; align-items: center; gap: 8px; height: 46px; padding: 0 22px; border-radius: 10px; font-size: 15px; font-weight: 500; border: 1px solid var(--line); transition: background .15s, border-color .15s; }
-  .btn:hover { border-color: var(--mute); }
-  .btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
-  .btn.primary:hover { opacity: .9; }
-  .btn .v { font-weight: 400; opacity: .6; font-size: 13px; }
-  .fine { margin-top: 16px; font-size: 13px; color: var(--mute); }
-  .fine a { text-decoration: underline; text-underline-offset: 3px; }
+  .hero { padding: 88px 0 58px; }
+  .hero-copy { max-width: 760px; margin: 0 auto; text-align: center; }
+  .hero-copy p { margin: 17px auto 24px; max-width: 620px; font-size: 16px; }
+  .hero-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; }
+  .button { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 13px; font-weight: 630; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+  .button:hover { border-color: var(--accent); }
+  .button-download { background: var(--download-bg); color: var(--download-text); border-color: var(--download-border); box-shadow: 0 1px 2px rgb(16 36 52 / 8%); }
+  .button-download:hover { background: #f6f9fb; border-color: #91a6b5; }
+  .hero-meta { display: flex; justify-content: center; flex-wrap: wrap; gap: 0; margin: 18px 0 0; color: var(--muted); font-size: 12px; }
+  .hero-meta span + span::before { content: "·"; margin: 0 9px; color: var(--border); }
+  .hero-frame { max-width: 1000px; margin: 38px auto 0; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); box-shadow: 0 12px 32px rgb(19 39 55 / 7%); }
+  .hero-frame img { display: block; width: 100%; height: auto; }
 
-  .frame { margin: 72px auto 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 40px 100px -40px rgba(0,0,0,.55); }
-  .frame img { display: block; width: 100%; height: auto; }
+  .screens { padding: 66px 0 70px; border-top: 1px solid var(--border); }
+  .section-head { max-width: 720px; margin: 0 auto 30px; text-align: center; }
+  .section-head p { margin: 10px 0 0; font-size: 13px; }
+  .screen-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 21px; }
+  .screen-card { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+  .screen-card img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; background: var(--surface-soft); }
+  .screen-copy { padding: 15px 15px 17px; }
+  .screen-copy h3 { margin-bottom: 5px; }
+  .screen-copy p { margin: 0; font-size: 12px; }
 
-  .facts { padding: 96px 0 24px; }
-  .facts .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; }
-  .facts h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
-  .facts p { margin: 0; color: var(--mute); font-size: 15px; }
-  @media (max-width: 760px) { .facts .row { grid-template-columns: 1fr; gap: 28px; } }
+  .workflow { padding: 64px 0 70px; border-top: 1px solid var(--border); }
+  .workflow-frame { max-width: 860px; margin: 0 auto; overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-soft); box-shadow: 0 10px 26px rgb(19 39 55 / 6%); }
+  .workflow-frame img { display: block; width: 100%; height: auto; }
 
-  .show { padding: 72px 0; }
-  .show .cap { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 20px; gap: 24px; }
-  .show h2 { font-size: clamp(24px, 3vw, 32px); }
-  .show .cap p { margin: 0; color: var(--mute); font-size: 15px; max-width: 40ch; text-align: right; }
-  @media (max-width: 760px) { .show .cap { flex-direction: column; align-items: flex-start; } .show .cap p { text-align: left; } }
-  .show .frame { margin: 0; }
+  .download { padding: 64px 0 70px; border-top: 1px solid var(--border); background: var(--surface); }
+  .download-layout { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); align-items: start; gap: 56px; }
+  .download-intro, .download-options { min-width: 0; }
+  .download-intro h2 { margin-bottom: 10px; }
+  .download-intro > p { margin-bottom: 17px; font-size: 13px; }
+  .download-intro .button { min-height: 41px; }
+  .release-meta { margin: 12px 0 0 !important; font-size: 11px !important; line-height: 1.55; }
+  .release-meta a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  #rel-date { white-space: nowrap; }
+  .quickstart { margin-top: 28px; padding-top: 23px; border-top: 1px solid var(--border); }
+  .quickstart h3 { margin-bottom: 7px; font-size: 16px; }
+  .quickstart > p { margin: 0 0 12px; font-size: 12px; }
+  .quickstart > p code { padding: 1px 4px; border-radius: 4px; background: var(--surface-soft); color: var(--text); }
+  .install-note { margin: 7px 0 0 !important; font-size: 11px !important; }
+  .command-box { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 8px; overflow: hidden; border: 1px solid #253d50; border-radius: 7px; background: #132638; }
+  .command-box pre { min-width: 0; max-width: 100%; width: 100%; margin: 0; padding: 8px; overflow: auto; border-radius: 4px; background: #0e1f2d; color: #e8f1f6; scrollbar-color: #547084 #132638; }
+  .command-box code { display: block; width: max-content; min-width: 100%; color: inherit; white-space: pre; }
+  .copy-button { align-self: flex-end; min-height: 34px; margin: 0; padding: 0 10px; border: 1px solid #486174; border-radius: 5px; background: #223b4e; color: #f4f8fb; font-size: 11px; font-weight: 620; cursor: pointer; white-space: nowrap; }
+  .copy-button:hover { background: #2b4a60; }
+  .copy-button:focus-visible { outline-color: #9bc8db; }
+  .copy-status { min-height: 18px; margin: 6px 0 0 !important; font-size: 11px !important; }
+  .download-options h3 { margin-bottom: 15px; font-size: 16px; }
+  .download-list { border-top: 1px solid var(--border); }
+  .download-list a { display: grid; grid-template-columns: minmax(118px, .8fr) minmax(145px, 1.3fr) auto 14px; align-items: center; gap: 10px; min-height: 48px; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .download-list a:hover .download-name { color: var(--accent); }
+  .download-list a[hidden] { display: none; }
+  .download-name { font-weight: 620; }
+  .download-name em { margin-left: 6px; color: var(--accent); font-size: 9px; font-style: normal; text-transform: uppercase; letter-spacing: .05em; }
+  .download-for, .download-size, .download-arrow { color: var(--muted); }
+  .download-size { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+  .download-arrow { text-align: right; }
+  #download-status { margin: 11px 0 0; font-size: 11px; }
 
-  .download { padding: 96px 0 104px; border-top: 1px solid var(--line); }
-  .download h2 { font-size: clamp(28px, 3.6vw, 40px); }
-  .download .sub { color: var(--mute); margin: 10px 0 36px; font-size: 15px; }
-  .dl { border-top: 1px solid var(--line); }
-  .dl a { display: grid; grid-template-columns: 1.1fr 1.6fr auto auto; gap: 20px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
-  .dl a:hover { background: var(--panel); margin: 0 -14px; padding-left: 14px; padding-right: 14px; }
-  .dl .name { font-weight: 500; }
-  .dl .name i { font-style: normal; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); margin-left: 10px; }
-  .dl .for, .dl .size { color: var(--mute); }
-  .dl .size { font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
-  .dl .arr { color: var(--mute); }
-  @media (max-width: 760px) { .dl a { grid-template-columns: 1fr auto; } .dl .for, .dl .size { display: none; } }
-  .start { margin-top: 56px; display: grid; grid-template-columns: 1fr 1.6fr; gap: 40px; align-items: start; }
-  .start h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
-  .start p { margin: 0; color: var(--mute); font-size: 15px; }
-  pre { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; overflow: auto; position: relative; }
-  pre .cp { position: absolute; top: 10px; right: 10px; font: 12px Inter, system-ui, sans-serif; color: var(--mute); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
-  pre .cp:hover { color: var(--fg); }
-  pre code .c { color: var(--mute); }
-  @media (max-width: 760px) { .start { grid-template-columns: 1fr; gap: 20px; } }
-
-  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; font-size: 13px; color: var(--mute); }
-  footer .wrap { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
-  footer a:hover { color: var(--fg); }
-  footer .l { display: flex; gap: 22px; }
+  footer { padding: 17px 0 21px; border-top: 1px solid var(--border); background: var(--page); color: var(--muted); font-size: 11px; }
+  .footer-inner { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .footer-links { display: flex; gap: 16px; }
+  @media (max-width: 900px) {
+    .screen-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 720px) {
+    .wrap { width: min(var(--max), calc(100% - 32px)); }
+    .nav-inner { gap: 12px; }
+    .nav-links { gap: 14px; }
+    .nav-links a[data-hide-mobile] { display: none; }
+    .hero { padding-top: 68px; }
+    .download-layout { grid-template-columns: minmax(0, 1fr); gap: 38px; }
+  }
+  @media (max-width: 600px) {
+    .wrap { width: min(var(--max), calc(100% - 28px)); }
+    .nav-inner, .site-nav { min-height: 54px; }
+    .nav-links { gap: 11px; font-size: 12px; }
+    .nav-links a { font-size: 11px; }
+    .hero { padding: 58px 0 42px; }
+    .hero-copy p { font-size: 14px; }
+    .hero-frame { margin-top: 28px; border-radius: 8px; }
+    .hero-meta { font-size: 11px; }
+    .hero-meta span + span::before { margin-inline: 6px; }
+    .screens, .workflow, .download { padding: 43px 0 48px; }
+    .section-head { margin-bottom: 24px; }
+    .screen-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .screen-copy { padding: 12px 12px 14px; }
+    .screen-copy h3 { font-size: 13px; }
+    .screen-copy p { font-size: 11px; }
+    .workflow-frame { border-radius: 7px; }
+    .download-layout { gap: 34px; }
+    .download-list a { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 8px 0; }
+    .download-for { grid-row: 2; font-size: 10px; }
+    .download-size { grid-column: 2; grid-row: 1 / span 2; }
+    .download-arrow { display: none; }
+    .footer-inner { align-items: flex-start; }
+    .footer-links { gap: 12px; flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition-duration: .01ms !important; }
+  }
 </style>
 </head>
 <body>
-
-<nav><div class="wrap">
-  <a class="brand" href="#"><img src="icon.png" alt="">Infinite Canvas</a>
-  <div class="links">
-    <a href="#download">Download</a>
+<nav class="site-nav" aria-label="Main navigation"><div class="wrap nav-inner">
+  <a class="brand" href="#top"><img src="icon.png" alt="">Infinite Canvas</a>
+  <div class="nav-links">
+    <a href="#features" data-hide-mobile>Features</a>
+    <a class="nav-download" href="#download">Download</a>
     <a href="app/">Web app</a>
-    <a href="https://github.com/__REPO__">GitHub</a>
+    <a href="https://github.com/__REPO__" data-hide-mobile>GitHub</a>
   </div>
 </div></nav>
 
+<main id="top">
 <header class="hero"><div class="wrap">
-  <h1>Think without edges.</h1>
-  <p>An infinite whiteboard for Linux. Write, draw with pen pressure, plan — on one canvas, in files you own.</p>
-  <div class="btns">
-    <a class="btn primary" id="dl-main" href="https://github.com/__REPO__/releases/latest">Download for Linux <span class="v" id="dl-version"></span></a>
-    <a class="btn" href="app/">Open in browser</a>
+  <div class="hero-copy">
+    <h1>Every idea deserves room to grow.</h1>
+    <p>Bring the first thought, the rough sketch and the next step onto one open canvas.</p>
+    <div class="hero-actions">
+      <a class="button button-download" id="dl-hero" href="https://github.com/__REPO__/releases/latest">Download for Linux</a>
+      <a class="button" href="app/">Open the web app</a>
+    </div>
+    <p class="hero-meta"><span>Linux x86-64</span><span>Offline-ready</span><span>MIT licensed</span></p>
   </div>
-  <p class="fine">Free and open source · <span id="dl-size">103 MB</span> · <a href="#download">all formats</a></p>
-  <figure class="frame" style="max-width:1080px">
+  <figure class="hero-frame">
     <picture>
-      <source srcset="shots/overview-light.webp" media="(prefers-color-scheme: light)">
-      <img src="shots/overview-dark.webp" width="1440" height="900" alt="Infinite Canvas" fetchpriority="high">
+      <source srcset="shots/overview-dark.webp" media="(prefers-color-scheme: dark)">
+      <img src="shots/overview-light.webp" width="1440" height="900" alt="Infinite Canvas board with notes, a checklist, linked references and a pen sketch" fetchpriority="high">
     </picture>
   </figure>
 </div></header>
 
-<section class="facts"><div class="wrap"><div class="row">
-  <div><h3>Write</h3><p>Text, note cards, checklists, links and images — joined by connectors that snap on and route around things.</p></div>
-  <div><h3>Draw</h3><p>Real pressure and tilt from Huion, Wacom and XP-Pen tablets. The eraser end erases.</p></div>
-  <div><h3>Own</h3><p>Offline. No account. Projects are plain files with autosave and backups. MIT licence.</p></div>
-</div></div></section>
-
-<section class="show"><div class="wrap">
-  <div class="cap"><h2>Ink that responds.</h2><p>Strokes follow your pen's pressure and are stored with it, so they can be restyled later.</p></div>
-  <figure class="frame"><img src="shots/sketch-dark.webp" width="1440" height="900" alt="Pen sketch with pressure-sensitive strokes" loading="lazy"></figure>
-</div></section>
-
-<section class="show" style="padding-top:0"><div class="wrap">
-  <div class="cap"><h2>Plans beside the work.</h2><p>Checklists, drafts and references on the same board. Zoom from the whole project to a sentence.</p></div>
-  <figure class="frame"><img src="shots/plan-light.webp" width="1440" height="900" alt="Checklist beside note cards" loading="lazy"></figure>
-</div></section>
-
-<section class="download" id="download"><div class="wrap">
-  <h2>Download</h2>
-  <p class="sub"><span id="rel-name">Latest</span> <span id="rel-date"></span> · <a id="rel-notes" href="https://github.com/__REPO__/releases/latest" style="text-decoration:underline;text-underline-offset:3px">release notes</a></p>
-  <div class="dl">
-    <a data-asset="linux-x64.tar.gz" href="https://github.com/__REPO__/releases/latest"><span class="name">Portable<i>Recommended</i></span><span class="for">Any Linux · no root, no FUSE</span><span class="size"></span><span class="arr">↓</span></a>
-    <a data-asset=".deb" href="https://github.com/__REPO__/releases/latest"><span class="name">.deb</span><span class="for">Ubuntu · Debian · Mint · Pop!_OS</span><span class="size"></span><span class="arr">↓</span></a>
-    <a data-asset=".rpm" href="https://github.com/__REPO__/releases/latest"><span class="name">.rpm</span><span class="for">Fedora · openSUSE</span><span class="size"></span><span class="arr">↓</span></a>
-    <a data-asset=".AppImage" href="https://github.com/__REPO__/releases/latest"><span class="name">AppImage</span><span class="for">Requires FUSE 2</span><span class="size"></span><span class="arr">↓</span></a>
-    <a data-asset="lite" href="https://github.com/__REPO__/releases/latest"><span class="name">Lite</span><span class="for">Uses your installed Chromium</span><span class="size"></span><span class="arr">↓</span></a>
-    <a href="https://github.com/__REPO__"><span class="name">Source</span><span class="for">Build it yourself</span><span class="size">MIT</span><span class="arr">→</span></a>
-  </div>
-  <div class="start">
-    <div><h3>Portable build</h3><p>Extract anywhere and run. The last line adds it to your app menu.</p></div>
-    <pre><code>tar -xzf InfiniteCanvas-*-linux-x64.tar.gz
-./InfiniteCanvas/start
-./InfiniteCanvas/install.sh   <span class="c"># optional</span></code></pre>
+<section class="screens" id="features"><div class="wrap">
+  <div class="section-head"><h2>One board, different ways to think.</h2><p>Keep tasks, connections, references and freehand ideas together.</p></div>
+  <div class="screen-grid">
+    <article class="screen-card">
+      <img src="shots/checklists-light.webp" width="1440" height="900" alt="Checklist with completed and open project tasks on the Infinite Canvas" loading="lazy">
+      <div class="screen-copy"><h3>Checklists</h3><p>Keep next steps beside the work they support.</p></div>
+    </article>
+    <article class="screen-card">
+      <img src="shots/connectors-light.webp" width="1440" height="900" alt="Notes linked together with routed connectors on a canvas" loading="lazy">
+      <div class="screen-copy"><h3>Connectors</h3><p>Make relationships clear with linked ideas.</p></div>
+    </article>
+    <article class="screen-card">
+      <img src="shots/images-light.webp" width="1440" height="900" alt="Imported coastal reference image displayed on a canvas" loading="lazy">
+      <div class="screen-copy"><h3>Imported images</h3><p>Bring visual references onto the board.</p></div>
+    </article>
+    <article class="screen-card">
+      <img src="shots/sketches-dark.webp" width="1440" height="900" alt="Pressure-sensitive lighthouse sketch drawn on a dark canvas" loading="lazy">
+      <div class="screen-copy"><h3>Pen sketches</h3><p>Draw naturally with pressure-aware input.</p></div>
+    </article>
   </div>
 </div></section>
 
-<footer><div class="wrap">
+<section class="workflow" aria-labelledby="workflow-title"><div class="wrap">
+  <div class="section-head">
+    <h2 id="workflow-title">A game-development plan, end to end.</h2>
+    <p>Move from core loop to prototype tasks and playtests, with technical notes and level references in view.</p>
+  </div>
+  <figure class="workflow-frame">
+    <img src="shots/game-dev-board.webp" width="1440" height="900" alt="Game development board with concept, prototype and playtest stages, a sprint checklist, system notes, a Godot reference and a level image" loading="lazy">
+  </figure>
+</div></section>
+
+<section class="download" id="download"><div class="wrap download-layout">
+  <div class="download-intro">
+    <h2>Download for Linux</h2>
+    <p>Portable x86-64 build. No FUSE or root access required.</p>
+    <a class="button button-download" id="dl-main" href="https://github.com/__REPO__/releases/latest">Download portable <span id="dl-version"></span></a>
+    <p class="release-meta"><span id="rel-name">Latest published release</span><span id="rel-date"></span> · <span id="portable-size">Archive size shown after load</span> · <a id="rel-notes" href="https://github.com/__REPO__/releases/latest">Release notes</a></p>
+    <div class="quickstart">
+      <h3>Install or update</h3>
+      <p>Save the archive to <code>~/Downloads</code>, then run:</p>
+      <div class="command-box">
+        <pre><code id="install-command">mkdir -p "$HOME/Applications" &amp;&amp;
+tar -xzf \
+  "$HOME/Downloads/InfiniteCanvas-0.4.0-linux-x64.tar.gz" \
+  -C "$HOME/Applications" &amp;&amp;
+  "$HOME/Applications/InfiniteCanvas/start"</code></pre>
+        <button class="copy-button" id="copy-command" type="button" aria-label="Copy install or update command">Copy command</button>
+      </div>
+      <p class="copy-status" id="copy-status" aria-live="polite"></p>
+      <p class="install-note">Run it again after downloading a newer archive to update.</p>
+    </div>
+  </div>
+  <div class="download-options">
+    <h3>Available downloads</h3>
+    <div class="download-list" aria-label="Available downloads">
+      <a data-asset="linux-x64.tar.gz" href="https://github.com/__REPO__/releases/latest"><span class="download-name">Portable folder <em>Recommended</em></span><span class="download-for">Linux x86-64 · no FUSE</span><span class="download-size" id="portable-size-list"></span><span class="download-arrow" aria-hidden="true">↓</span></a>
+      <a data-asset=".AppImage" href="https://github.com/__REPO__/releases/latest" hidden><span class="download-name">AppImage</span><span class="download-for">Linux · requires FUSE 2</span><span class="download-size"></span><span class="download-arrow" aria-hidden="true">↓</span></a>
+      <a data-asset=".deb" href="https://github.com/__REPO__/releases/latest" hidden><span class="download-name">Debian package</span><span class="download-for">Ubuntu · Debian · Mint</span><span class="download-size"></span><span class="download-arrow" aria-hidden="true">↓</span></a>
+      <a data-asset=".rpm" href="https://github.com/__REPO__/releases/latest" hidden><span class="download-name">RPM package</span><span class="download-for">Fedora · openSUSE</span><span class="download-size"></span><span class="download-arrow" aria-hidden="true">↓</span></a>
+      <a data-asset="lite" href="https://github.com/__REPO__/releases/latest" hidden><span class="download-name">Lite</span><span class="download-for">Runs in an installed Chromium browser</span><span class="download-size"></span><span class="download-arrow" aria-hidden="true">↓</span></a>
+      <a href="https://github.com/__REPO__"><span class="download-name">Source code</span><span class="download-for">Build it yourself</span><span class="download-size">MIT</span><span class="download-arrow" aria-hidden="true">↗</span></a>
+    </div>
+    <p id="download-status" aria-live="polite">Download links point to the latest published GitHub release.</p>
+  </div>
+</div></section>
+
+</main>
+
+<footer><div class="wrap footer-inner">
   <span>Infinite Canvas · MIT</span>
-  <span class="l"><a href="https://github.com/__REPO__/blob/main/SETUP.md">Docs</a><a href="https://github.com/__REPO__/releases">Releases</a><a href="https://github.com/__REPO__/issues">Issues</a><a href="https://github.com/__REPO__">GitHub</a></span>
+  <span class="footer-links"><a href="https://github.com/__REPO__/blob/main/SETUP.md">Setup</a><a href="https://github.com/__REPO__/releases">Releases</a><a href="https://github.com/__REPO__/issues">Issues</a><a href="https://github.com/__REPO__">GitHub</a></span>
 </div></footer>
 
 <script>
 (() => {
-  document.querySelectorAll('pre').forEach((pre) => {
-    const b = document.createElement('button'); b.className = 'cp'; b.textContent = 'Copy';
-    b.onclick = async () => { try { await navigator.clipboard.writeText(pre.querySelector('code').innerText.replace(/\s+# optional/, '')); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1200); } catch {} };
-    pre.appendChild(b);
-  });
   const repo = '__REPO__';
+  const installCommand = document.getElementById('install-command');
+  const copyButton = document.getElementById('copy-command');
+  const copyStatus = document.getElementById('copy-status');
+  const setInstallCommand = (filename) => {
+    if (!/^InfiniteCanvas-[A-Za-z0-9._+-]+-linux-x64\.tar\.gz$/.test(filename)) return;
+    installCommand.textContent = `mkdir -p "$HOME/Applications" &&
+tar -xzf \\
+  "$HOME/Downloads/${filename}" \\
+  -C "$HOME/Applications" &&
+  "$HOME/Applications/InfiniteCanvas/start"`;
+  };
+
+  copyButton.addEventListener('click', async () => {
+    const text = installCommand.textContent.trim();
+    let copied = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch { /* Try the legacy copy path below. */ }
+    if (!copied) {
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.setAttribute('readonly', '');
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.appendChild(field);
+      field.select();
+      try { copied = document.execCommand('copy'); } catch { copied = false; }
+      field.remove();
+    }
+    copyButton.textContent = copied ? 'Copied' : 'Copy command';
+    copyStatus.textContent = copied ? 'Command copied to clipboard.' : 'Copy unavailable. Select the command to copy it manually.';
+    if (copied) window.setTimeout(() => { copyButton.textContent = 'Copy command'; }, 1800);
+  });
+
   if (repo.startsWith('__')) return;
-  const mb = (n) => (n / 1048576).toFixed(0) + ' MB';
-  fetch('https://api.github.com/repos/' + repo + '/releases/latest').then((r) => (r.ok ? r.json() : null)).then((rel) => {
-    if (!rel) return;
-    const assets = rel.assets || [];
-    const find = (s) => assets.find((a) => a.name.toLowerCase().includes(s.toLowerCase()));
-    const portable = find('linux-x64.tar.gz');
-    document.getElementById('rel-name').textContent = rel.tag_name;
-    if (rel.published_at) document.getElementById('rel-date').textContent = '· ' + new Date(rel.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-    document.getElementById('rel-notes').href = rel.html_url;
-    if (portable) { document.getElementById('dl-main').href = portable.browser_download_url; document.getElementById('dl-version').textContent = rel.tag_name; document.getElementById('dl-size').textContent = mb(portable.size); }
-    document.querySelectorAll('.dl a[data-asset]').forEach((row) => {
-      const a = find(row.dataset.asset); if (!a) return;
-      row.href = a.browser_download_url; row.querySelector('.size').textContent = mb(a.size);
-    });
-  }).catch(() => {});
+  const releaseUrl = `https://github.com/${repo}/releases/latest`;
+  const formatSize = (bytes) => {
+    const mib = bytes / 1048576;
+    return `${mib >= 10 ? Math.round(mib) : mib.toFixed(1)} MiB`;
+  };
+  const status = document.getElementById('download-status');
+  fetch(`https://api.github.com/repos/${repo}/releases/latest`)
+    .then((response) => response.ok ? response.json() : null)
+    .then((release) => {
+      if (!release) { status.textContent = 'See GitHub Releases for available downloads.'; return; }
+      const assets = release.assets || [];
+      const findAsset = (needle) => assets.find((asset) => asset.name.toLowerCase().includes(needle.toLowerCase()));
+      const portable = findAsset('linux-x64.tar.gz');
+      document.getElementById('rel-name').textContent = release.tag_name || 'Latest release';
+      if (release.published_at) document.getElementById('rel-date').textContent = ` · ${new Date(release.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
+      document.getElementById('rel-notes').href = release.html_url || releaseUrl;
+      if (portable) {
+        document.getElementById('dl-main').href = portable.browser_download_url;
+        document.getElementById('dl-hero').href = portable.browser_download_url;
+        document.getElementById('dl-version').textContent = release.tag_name || '';
+        document.getElementById('portable-size').textContent = formatSize(portable.size);
+        setInstallCommand(portable.name);
+      } else {
+        document.getElementById('dl-main').href = releaseUrl;
+        document.getElementById('dl-hero').href = releaseUrl;
+        status.textContent = 'No portable archive is attached to the latest release yet.';
+      }
+      let shown = 0;
+      document.querySelectorAll('.download-list a[data-asset]').forEach((row) => {
+        const asset = findAsset(row.dataset.asset);
+        if (!asset) { row.hidden = true; return; }
+        row.hidden = false;
+        row.href = asset.browser_download_url;
+        const size = row.querySelector('.download-size');
+        if (size) size.textContent = formatSize(asset.size);
+        shown += 1;
+      });
+      if (shown && portable) status.textContent = `${release.tag_name || 'Latest release'} · ${shown} download${shown === 1 ? '' : 's'} available.`;
+      else if (portable) status.textContent = `${release.tag_name || 'Latest release'} · portable download available.`;
+    })
+    .catch(() => { status.textContent = 'See GitHub Releases for current download links.'; });
 })();
 </script>
 </body>
