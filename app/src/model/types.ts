@@ -52,6 +52,8 @@ export interface NoteObject extends ObjectBase {
   fontSize: number;
   /** One of FONT_FAMILIES keys or any CSS font-family string. */
   fontFamily: string;
+  /** Background of ==highlighted== spans in `text` (marker syntax, see highlight.ts). Default HIGHLIGHT_COLORS[0]. */
+  highlightColor?: string;
 }
 
 /**
@@ -145,7 +147,8 @@ export interface ConnectorObject extends ObjectBase {
   type: 'connector';
   from: ConnectorEnd;
   to: ConnectorEnd;
-  style: 'orthogonal' | 'straight';
+  /** curved = smooth Bézier (node-editor style) that still steers around objects; orthogonal = right-angle elbows; straight. */
+  style: 'curved' | 'orthogonal' | 'straight';
   stroke: string;
   strokeWidth: number;
   arrowStart: boolean;
@@ -210,10 +213,19 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
 
 export const NOTE_COLORS = ['#ffffff', '#fff8b8', '#ffd6a5', '#caffbf', '#9bf6ff', '#bdb2ff', '#ffc6ff'] as const;
 
-/** Clean, professional defaults. Inter is bundled (OFL); the others fall back to system fonts. */
+/** All bundled (OFL) so boards look identical on every machine, offline. Keys are shown in the font menu. */
 export const FONT_FAMILIES: Record<string, string> = {
   Inter: "'Inter', 'Segoe UI', Roboto, 'Noto Sans', Cantarell, system-ui, sans-serif",
-  Serif: "'Source Serif 4', 'Noto Serif', 'Liberation Serif', Georgia, serif",
-  Mono: "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', ui-monospace, monospace",
+  Nunito: "'Nunito', 'Inter', system-ui, sans-serif",
+  Manrope: "'Manrope', 'Inter', system-ui, sans-serif",
+  Lora: "'Lora', 'Source Serif 4', Georgia, serif",
+  'Playfair Display': "'Playfair Display', 'Lora', Georgia, serif",
+  'Source Serif': "'Source Serif 4', 'Noto Serif', 'Liberation Serif', Georgia, serif",
+  Caveat: "'Caveat', 'Segoe Print', 'Comic Neue', cursive",
+  'JetBrains Mono': "'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', ui-monospace, monospace",
 };
 export const DEFAULT_FONT = 'Inter';
+/** Names used by older files; resolved to the bundled families above. */
+export const FONT_ALIASES: Record<string, string> = { Serif: 'Source Serif', Mono: 'JetBrains Mono' };
+/** Marker colours for ==highlighted== text. */
+export const HIGHLIGHT_COLORS = ['#fde68a', '#bbf7d0', '#fbcfe8', '#bfdbfe', '#fed7aa', '#ddd6fe'] as const;

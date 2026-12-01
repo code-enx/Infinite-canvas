@@ -98,6 +98,47 @@ describe('routing', () => {
   });
 });
 
+describe('curved style', () => {
+  const horizontalAt = (pts: [number, number][], i: number) => Math.abs(pts[i][1] - pts[i - 1][1]) < Math.abs(pts[i][0] - pts[i - 1][0]) * 0.2;
+
+  it('is a smooth S-curve leaving and entering horizontally when nothing is in the way', () => {
+    const pts = routeConnector({ box: box(0, 0), point: { x: 0, y: 0 } }, { box: box(400, 120), point: { x: 0, y: 0 } }, 'curved', []);
+    expect(pts[0]).toEqual([100, 30]);
+    expect(pts[pts.length - 1]).toEqual([400, 150]);
+    expect(pts.length).toBeGreaterThan(12);
+    expect(horizontalAt(pts, 1)).toBe(true); // tangent at the start
+    expect(horizontalAt(pts, pts.length - 1)).toBe(true); // tangent at the end
+    // monotone in x: no loops
+    for (let i = 1; i < pts.length; i++) expect(pts[i][0]).toBeGreaterThanOrEqual(pts[i - 1][0] - 1e-6);
+    // every step is short → visually smooth
+    for (let i = 1; i < pts.length; i++) expect(Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])).toBeLessThan(40);
+  });
+
+  it('falls back to a rounded detour when the direct curve would cross an object', () => {
+    const wall = box(220, -80, 60, 220);
+    const pts = routeConnector({ box: box(0, 0), point: { x: 0, y: 0 } }, { box: box(500, 0), point: { x: 0, y: 0 } }, 'curved', [wall]);
+    expect(clearance(pts, wall)).toBeGreaterThan(0);
+    // rounded: no two consecutive segments meet at a sharp right angle
+    for (let i = 2; i < pts.length; i++) {
+      const ax = pts[i - 1][0] - pts[i - 2][0], ay = pts[i - 1][1] - pts[i - 2][1];
+      const bx = pts[i][0] - pts[i - 1][0], by = pts[i][1] - pts[i - 1][1];
+      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+      if (la < 1e-6 || lb < 1e-6) continue;
+      const cos = (ax * bx + ay * by) / (la * lb);
+      expect(cos).toBeGreaterThan(0.3); // < ~72° turn per step
+    }
+  });
+
+  it('never sweeps back through its own terminals', () => {
+    // B sits up-left of A: the facing sides are A.top / B.bottom, far apart horizontally.
+    const a = box(300, 300);
+    const b = box(0, 0);
+    const pts = routeConnector({ box: a, point: { x: 0, y: 0 } }, { box: b, point: { x: 0, y: 0 } }, 'curved', []);
+    expect(clearance(pts.slice(3, -3), a)).toBeGreaterThanOrEqual(0);
+    expect(pts.slice(3, -3).every(([x, y]) => !(x > a.x && x < a.x + a.w && y > a.y && y < a.y + a.h))).toBe(true);
+  });
+});
+
 describe('relinkConnectors', () => {
   const setup = () => {
     const a = createNote(0, 0, { kind: 'box', text: 'A' });
@@ -134,8 +175,9 @@ describe('relinkConnectors', () => {
     const blocker = createShape({ x: 262, y: -40, w: 50, h: 140 }, 'rect'); // right next to A's edge, on the line
     const next = relinkConnectors(objects, [...objects, blocker]);
     const nc = next.find((o) => o.id === c.id) as ConnectorObject;
-    expect(nc.points.length).toBeGreaterThan(before);
+    expect(nc).not.toBe(c);
     expect(clearance(nc.points, blocker)).toBeGreaterThan(0); // only 2px of room exists next to A: goes around, never through
+    void before;
   });
 
   it('detaches an end when its object is deleted, keeping the last anchor', () => {

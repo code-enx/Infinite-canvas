@@ -112,6 +112,7 @@ details label { padding: 4px 0; }
 }
 :root[data-theme='dark'] .note-box { border-color: rgba(0, 0, 0, 0.35); }
 .note-text { padding: 2px; user-select: none; }
+.note-text mark.hl { color: inherit; border-radius: 3px; padding: 0 2px; margin: 0 -2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .note-box .note-text { padding: 0; }
 .note-placeholder { color: rgba(110,110,120,0.6); font-style: italic; }
 .note-editor {
@@ -187,19 +188,25 @@ details label { padding: 4px 0; }
 .creating-ellipse { border-radius: 50%; }
 
 .empty-hint {
-  position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); text-align: center; max-width: 460px;
-  color: var(--muted); pointer-events: none;
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 520px;
+  color: var(--muted); pointer-events: none; font-size: 12.5px; line-height: 1.7;
 }
-.empty-hint h2 { font-weight: 500; color: var(--text); margin: 0 0 8px; }
-.empty-hint p { margin: 6px 0; line-height: 1.5; }
+.empty-hint .link-btn { pointer-events: all; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font: inherit; }
 
 /* ---- toolbar ---- */
-.toolbar-wrap { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; }
+/* Tools: vertical rail on the left edge. Wraps into a second column when the window is short. */
+.tools-wrap { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); max-height: calc(100% - 24px); display: flex; }
+.toolbar.tools { flex-direction: column; flex-wrap: wrap; max-height: calc(100vh - 80px); align-content: flex-start; }
+/* Option bars for the current tool / selection stay at the bottom, centred, and wrap on narrow windows. */
+.toolbar-wrap { position: absolute; left: 68px; right: 68px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
 .toolbar {
   display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--panel-border);
-  border-radius: 10px; box-shadow: var(--shadow);
+  border-radius: 10px; box-shadow: var(--shadow); pointer-events: auto;
 }
-.toolbar.sub { padding: 4px 8px; gap: 6px; font-size: 12px; }
+.toolbar.sub { padding: 4px 8px; gap: 6px; font-size: 12px; flex-wrap: wrap; justify-content: center; row-gap: 4px; max-width: 100%; }
+.toolbar.sub .hl-btn { padding: 2px 7px; font-size: 12px; border: 1px solid var(--panel-border); }
+.toolbar.sub .hl-btn.active { border-color: var(--accent); }
 .sub-label { color: var(--muted); margin-right: 4px; }
 .tool { width: 34px; height: 34px; border: 0; border-radius: 7px; background: transparent; cursor: pointer; display: grid; place-items: center; font-size: 16px; }
 .tool:hover { background: var(--accent-soft); }
@@ -299,3 +306,27 @@ details label { padding: 4px 0; }
 .recent-empty { flex: 1; display: grid; place-items: center; color: var(--muted); text-align: center; line-height: 1.6; padding: 24px; border: 1px dashed var(--panel-border); border-radius: 10px; }
 .home-foot { margin-top: 14px; display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; }
 @media (max-width: 640px) { .home-card { grid-template-columns: 1fr; } .home-side { border-right: 0; border-bottom: 1px solid var(--panel-border); } }
+
+/* ---- top bar extras: File dropdown, responsive labels ---- */
+.dropdown { position: relative; }
+.dropdown-menu { position: absolute; left: 0; top: calc(100% + 4px); min-width: 220px; z-index: 60; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
+.dropdown-item { display: flex; justify-content: space-between; align-items: center; gap: 24px; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.dropdown-item:hover:not(:disabled) { background: var(--accent-soft); }
+.dropdown-item:disabled { opacity: 0.45; cursor: default; }
+.dropdown-item kbd { font-size: 10px; }
+.dropdown-sep { height: 1px; background: var(--panel-border); margin: 4px 6px; }
+.small-btn.has-dot::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 2px; }
+@media (max-width: 1180px) { .topbar .label-text { display: none; } }
+@media (max-width: 980px) { .topbar .status { display: none; } .topbar .badge { display: none; } }
+@media (max-width: 760px) { .topbar .group .small-btn.mono { min-width: 0; } }
+
+/* ---- tips card ---- */
+.modal.tips { max-width: 560px; min-width: min(560px, calc(100vw - 48px)); padding: 16px 20px 14px; }
+.tips-head { display: flex; justify-content: space-between; align-items: center; }
+.tips-head h3 { margin: 0; }
+.modal.tips p { margin: 8px 0 10px; line-height: 1.5; }
+.tips-list { margin: 0; display: grid; gap: 4px 0; }
+.tips-list > div { display: grid; grid-template-columns: 210px 1fr; gap: 12px; align-items: baseline; padding: 3px 0; border-top: 1px solid var(--panel-border); }
+.tips-list dt { margin: 0; font-weight: 600; font-size: 12px; }
+.tips-list dd { margin: 0; color: var(--muted); font-size: 12.5px; }
+.modal.tips .muted { color: var(--muted); font-size: 12px; margin-bottom: 0; }

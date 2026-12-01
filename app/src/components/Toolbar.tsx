@@ -1,5 +1,6 @@
 import { useStore, type Tool } from '../store/useStore';
-import { FONT_FAMILIES, NOTE_COLORS } from '../model/types';
+import { FONT_ALIASES, FONT_FAMILIES, HIGHLIGHT_COLORS, NOTE_COLORS } from '../model/types';
+import { hasHighlight, stripHighlights, toggleHighlight } from '../model/highlight';
 import { imageFromBlob, pickImageFiles } from '../canvas/importers';
 import { viewportApi } from '../canvas/Canvas';
 import { Icon } from './Icon';
@@ -66,9 +67,27 @@ export function Toolbar() {
     if (notesOut.length) setToast(notesOut[0]);
   };
 
+  const editingId = useStore((s) => s.editingId);
+  /** Highlight button: acts on the editor selection while typing, else on the whole note text. */
+  const highlightSelection = () => {
+    const ta = document.querySelector<HTMLTextAreaElement>('.note-editor');
+    const editingNote = notes.find((n) => n.id === editingId);
+    if (ta && editingNote) {
+      const r = toggleHighlight(ta.value, ta.selectionStart, ta.selectionEnd);
+      commit();
+      updateObjects({ [editingNote.id]: { text: r.text } });
+      requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(r.start, r.end); });
+      return;
+    }
+    commit();
+    const allMarked = notes.every((n) => !n.text.trim() || hasHighlight(n.text));
+    updateObjects(Object.fromEntries(notes.map((n) => [n.id, { text: allMarked ? stripHighlights(n.text) : toggleHighlight(n.text, 0, n.text.length).text }])));
+  };
+
   return (
-    <div className="toolbar-wrap">
-      <div className="toolbar" role="toolbar" aria-label="Tools">
+    <>
+    <div className="tools-wrap">
+      <div className="toolbar tools" role="toolbar" aria-label="Tools">
         {TOOLS.map((t) => (
           <button
             key={t.id}
@@ -84,6 +103,8 @@ export function Toolbar() {
           <Icon name="image" />
         </button>
       </div>
+    </div>
+    <div className="toolbar-wrap">
 
       {(tool === 'pen' || tool === 'eraser' || tool === 'select') && (
         <div className="toolbar sub" aria-label="Pen options">
@@ -120,12 +141,13 @@ export function Toolbar() {
             <button className={notes.every((n) => n.kind === 'box') ? 'active' : ''} title="Box with 1 px border" onClick={() => { commit(); updateObjects(Object.fromEntries(notes.map((n) => [n.id, { kind: 'box' }]))); }}>Box</button>
           </div>
           <select
-            value={notes[0].fontFamily}
+            value={FONT_ALIASES[notes[0].fontFamily] ?? notes[0].fontFamily}
             title="Font"
+            style={{ fontFamily: FONT_FAMILIES[FONT_ALIASES[notes[0].fontFamily] ?? notes[0].fontFamily] }}
             onChange={(e) => { commit(); updateObjects(Object.fromEntries(notes.map((n) => [n.id, { fontFamily: e.target.value }]))); }}
           >
             {Object.keys(FONT_FAMILIES).map((f) => (
-              <option key={f} value={f}>{f}</option>
+              <option key={f} value={f} style={{ fontFamily: FONT_FAMILIES[f] }}>{f}</option>
             ))}
           </select>
           <label className="range" title="Font size">
@@ -144,6 +166,18 @@ export function Toolbar() {
           <span className="sub-label">Colour</span>
           {TEXT_COLORS.map((c) => (
             <button key={c} className={`swatch${notes.every((n) => n.textColor === c) ? ' active' : ''}`} style={{ background: c }} title="Text colour" onClick={() => { commit(); updateObjects(Object.fromEntries(notes.map((n) => [n.id, { textColor: c }]))); }} />
+          ))}
+          <button
+            className={`small-btn hl-btn${notes.some((n) => hasHighlight(n.text)) ? ' active' : ''}`}
+            title={editingId && notes.some((n) => n.id === editingId) ? 'Highlight the selected words (Ctrl+Shift+H)' : 'Highlight all text in this note (edit the note and select words to highlight part of it)'}
+            onMouseDown={(e) => e.preventDefault()} /* keep the note editor focused so its selection survives the click */
+            onClick={highlightSelection}
+          >
+            <Icon name="marker" size={15} />
+            Highlight
+          </button>
+          {HIGHLIGHT_COLORS.map((c) => (
+            <button key={c} className={`swatch${notes.every((n) => (n.highlightColor ?? HIGHLIGHT_COLORS[0]) === c) ? ' active' : ''}`} style={{ background: c }} title="Highlight colour" onMouseDown={(e) => e.preventDefault()} onClick={() => { commit(); updateObjects(Object.fromEntries(notes.map((n) => [n.id, { highlightColor: c }]))); }} />
           ))}
           {notes.some((n) => n.kind === 'box') && (
             <>
@@ -213,9 +247,12 @@ export function Toolbar() {
       {(connectors.length > 0 || (tool === 'connector' && selected.length === 0)) && (
         <div className="toolbar sub" aria-label="Connector options">
           <span className="sub-label">{connectors.length ? (connectors.length === 1 ? 'Connector' : `${connectors.length} connectors`) : 'New connector'}</span>
-          <div className="seg" role="group" aria-label="Routing">
-            <button className={connStyleNow === 'orthogonal' ? 'active' : ''} title="Route around other objects with right-angle bends" onClick={() => (connectors.length ? patchConnectors({ style: 'orthogonal' }) : setConnectorDefaults({ connectorStyle: 'orthogonal' }))}>
-              Routed
+          <div className="seg" role="group" aria-label="Line shape">
+            <button className={connStyleNow === 'curved' ? 'active' : ''} title="Smooth curve (node-editor style); bends around objects in the way" onClick={() => (connectors.length ? patchConnectors({ style: 'curved' }) : setConnectorDefaults({ connectorStyle: 'curved' }))}>
+              Curved
+            </button>
+            <button className={connStyleNow === 'orthogonal' ? 'active' : ''} title="Right-angle elbows routed around other objects" onClick={() => (connectors.length ? patchConnectors({ style: 'orthogonal' }) : setConnectorDefaults({ connectorStyle: 'orthogonal' }))}>
+              Angled
             </button>
             <button className={connStyleNow === 'straight' ? 'active' : ''} title="Straight line" onClick={() => (connectors.length ? patchConnectors({ style: 'straight' }) : setConnectorDefaults({ connectorStyle: 'straight' }))}>
               Straight
@@ -291,5 +328,6 @@ export function Toolbar() {
         </div>
       )}
     </div>
+    </>
   );
 }

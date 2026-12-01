@@ -74,9 +74,10 @@ export interface AppState {
   sidebarOpen: boolean;
   /** Start screen (new / open / recent projects). Shown at launch and via the Home button. */
   showHome: boolean;
+  showTips: boolean;
   recents: RecentProject[];
   /** Defaults for new connectors (the sub-toolbar edits these when nothing is selected). */
-  connectorStyle: 'orthogonal' | 'straight';
+  connectorStyle: 'curved' | 'orthogonal' | 'straight';
   connectorColor: string;
   connectorArrow: boolean;
 
@@ -96,7 +97,8 @@ export interface AppState {
   switchBoard(id: string): void;
   markSaved(location: string): void;
   setHome(open: boolean): void;
-  setConnectorDefaults(p: Partial<{ connectorStyle: 'orthogonal' | 'straight'; connectorColor: string; connectorArrow: boolean }>): void;
+  setTips(open: boolean): void;
+  setConnectorDefaults(p: Partial<{ connectorStyle: 'curved' | 'orthogonal' | 'straight'; connectorColor: string; connectorArrow: boolean }>): void;
   /** Replace the recent list (startup) or record a project at a location (open/save). */
   setRecents(list: RecentProject[]): void;
   rememberRecent(location: string, p: Project): void;
@@ -176,8 +178,9 @@ export const useStore = create<AppState>()((set, get) => {
     showPenDiagnostics: false,
     sidebarOpen: true,
     showHome: true,
+    showTips: false,
     recents: [],
-    connectorStyle: 'orthogonal',
+    connectorStyle: 'curved',
     connectorColor: '#64748b',
     connectorArrow: true,
 
@@ -244,6 +247,9 @@ export const useStore = create<AppState>()((set, get) => {
     },
     setHome(open) {
       set({ showHome: open, editingId: null });
+    },
+    setTips(open) {
+      set({ showTips: open });
     },
     setRecents(list) {
       set({ recents: list });

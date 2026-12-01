@@ -98,7 +98,107 @@ export function routeConnector(from: Terminal, to: Terminal, style: ConnectorObj
     const b = to.box ? boundaryTowards(to.box, from.box ? centre(from.box) : from.point) : to.point;
     return [[a.x, a.y], [b.x, b.y]];
   }
-  return routeOrthogonal(from, to, obstacles).map((p) => [p.x, p.y]);
+  const way = routeOrthogonal(from, to, obstacles);
+  if (style === 'orthogonal') return way.map((p) => [p.x, p.y]);
+  return curveFromWaypoints(way, obstacles, from.box, to.box).map((p) => [p.x, p.y]);
+}
+
+/** Bézier control-arm length for the curved style: longer for distant ends, like a node editor. */
+export const CURVE_MIN_ARM = 32;
+export const CURVE_MAX_ARM = 240;
+/** Corner radius used when a curve has to follow an obstacle-avoiding route. */
+export const FILLET_RADIUS = 48;
+
+/**
+ * Curved style. Preferred shape is one cubic Bézier between the two ends whose tangents leave the
+ * objects perpendicular to their sides (the Blender / node-editor "S" curve). That curve is only
+ * used when it stays clear of other objects (and does not sweep back through its own terminals);
+ * otherwise the obstacle-avoiding waypoints are kept and their corners are rounded off, so the
+ * line still bends smoothly but follows the safe corridor.
+ */
+export function curveFromWaypoints(way: Point[], obstacles: Box[], fromBox: Box | null, toBox: Box | null): Point[] {
+  if (way.length < 2) return way;
+  const n = way.length;
+  const p0 = way[0];
+  const p3 = way[n - 1];
+  const d0 = unit({ x: way[1].x - p0.x, y: way[1].y - p0.y });
+  const d3 = unit({ x: way[n - 2].x - p3.x, y: way[n - 2].y - p3.y });
+  const dist = Math.hypot(p3.x - p0.x, p3.y - p0.y);
+  if (dist < 1) return way;
+  const arm = Math.min(CURVE_MAX_ARM, Math.max(CURVE_MIN_ARM, dist * 0.45));
+  const c1 = { x: p0.x + d0.x * arm, y: p0.y + d0.y * arm };
+  const c2 = { x: p3.x + d3.x * arm, y: p3.y + d3.y * arm };
+  const samples = sampleCubic(p0, c1, c2, p3, sampleCount(dist * 1.3));
+  const blocks = obstacles.map((o) => inflate(o, ROUTE_MARGIN * 0.5));
+  const terminals = [fromBox, toBox].filter((b): b is Box => !!b).map((b) => inflate(b, -1));
+  const clear = samples.every((s, i) => {
+    if (blocks.some((b) => strictlyInside(s, b))) return false;
+    // Skip the first/last few samples: they legitimately touch the terminal's boundary.
+    if (i > 3 && i < samples.length - 4 && terminals.some((b) => strictlyInside(s, b))) return false;
+    return true;
+  });
+  if (clear) return samples;
+  // Rounded corners must not cut into an object the waypoints squeezed past (tiny clearance).
+  const solid = obstacles.map((o) => inflate(o, 1));
+  return filletPolyline(way, FILLET_RADIUS, (p) => strictlyInside(p, solid));
+}
+
+function unit(v: Point): Point {
+  const l = Math.hypot(v.x, v.y) || 1;
+  return { x: v.x / l, y: v.y / l };
+}
+
+function sampleCount(len: number): number {
+  return Math.max(12, Math.min(96, Math.round(len / 10)));
+}
+
+export function sampleCubic(p0: Point, c1: Point, c2: Point, p3: Point, n: number): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const mt = 1 - t;
+    const a = mt * mt * mt;
+    const b = 3 * mt * mt * t;
+    const c = 3 * mt * t * t;
+    const d = t * t * t;
+    out.push({ x: a * p0.x + b * c1.x + c * c2.x + d * p3.x, y: a * p0.y + b * c1.y + c * c2.y + d * p3.y });
+  }
+  return out;
+}
+
+/** Round every interior corner of a polyline with a quadratic arc (radius limited by the adjacent segments). */
+export function filletPolyline(way: Point[], radius: number, blocked: (p: Point) => boolean = () => false): Point[] {
+  if (way.length < 3) return way;
+  const out: Point[] = [way[0]];
+  for (let i = 1; i < way.length - 1; i++) {
+    const prev = way[i - 1];
+    const cur = way[i];
+    const next = way[i + 1];
+    const lin = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    const lout = Math.hypot(next.x - cur.x, next.y - cur.y);
+    const din = unit({ x: cur.x - prev.x, y: cur.y - prev.y });
+    const dout = unit({ x: next.x - cur.x, y: next.y - cur.y });
+    let r = Math.min(radius, lin / 2, lout / 2);
+    let arc: Point[] | null = null;
+    // Shrink the radius until the arc stays out of every object (it bulges toward the inside of the turn).
+    while (r >= 2) {
+      const a = { x: cur.x - din.x * r, y: cur.y - din.y * r };
+      const b = { x: cur.x + dout.x * r, y: cur.y + dout.y * r };
+      const steps = Math.max(4, Math.min(12, Math.round(r / 5)));
+      const pts: Point[] = [];
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const mt = 1 - t;
+        pts.push({ x: mt * mt * a.x + 2 * mt * t * cur.x + t * t * b.x, y: mt * mt * a.y + 2 * mt * t * cur.y + t * t * b.y });
+      }
+      if (!pts.some(blocked)) { arc = pts; break; }
+      r /= 2;
+    }
+    if (arc) out.push(...arc);
+    else out.push(cur);
+  }
+  out.push(way[way.length - 1]);
+  return out;
 }
 
 function routeOrthogonal(from: Terminal, to: Terminal, obstacles: Box[]): Point[] {

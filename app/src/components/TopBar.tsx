@@ -3,6 +3,7 @@ import { viewportApi } from '../canvas/Canvas';
 import { useFileActions } from '../hooks/useFileActions';
 import { countWords } from '../model/document';
 import { Icon } from './Icon';
+import { FileMenu } from './FileMenu';
 
 export function TopBar() {
   const theme = useStore((s) => s.theme);
@@ -21,7 +22,9 @@ export function TopBar() {
   const toggleSidebar = useStore((s) => s.toggleSidebar);
   const setHome = useStore((s) => s.setHome);
   const platform = useStore((s) => s.platform);
-  const { newProject, open, save, saveAs } = useFileActions();
+  const { save } = useFileActions();
+  const setTips = useStore((s) => s.setTips);
+  const showTips = useStore((s) => s.showTips);
 
   const words = board.objects.reduce((n, o) => n + (o.type === 'note' ? countWords(o.text) : o.type === 'checklist' ? o.items.reduce((m, i) => m + countWords(i.text), 0) : 0), 0);
   const tasks = board.objects.reduce((a, o) => (o.type === 'checklist' ? { done: a.done + o.items.filter((i) => i.done).length, total: a.total + o.items.length } : a), { done: 0, total: 0 });
@@ -32,10 +35,11 @@ export function TopBar() {
       <button className="icon-btn" onClick={toggleSidebar} title="Toggle boards panel (Ctrl+B)"><Icon name="menu" /></button>
       <button className="icon-btn" onClick={() => setHome(true)} title="Start screen — recent projects"><Icon name="home" /></button>
       <div className="group">
-        <button className="small-btn" onClick={newProject} title="New project (Ctrl+N)">New</button>
-        <button className="small-btn" onClick={open} title="Open project… (Ctrl+O)">Open</button>
-        <button className="small-btn primary" onClick={save} title="Save (Ctrl+S)">Save{dirty ? ' •' : ''}</button>
-        <button className="small-btn" onClick={saveAs} title="Save as… (Ctrl+Shift+S)">Save as</button>
+        <FileMenu />
+        <button className={`small-btn${dirty ? ' primary' : ''}`} onClick={() => void save()} title="Save (Ctrl+S)">
+          <Icon name="save" size={15} />
+          <span className="label-text">Save{dirty ? ' •' : ''}</span>
+        </button>
       </div>
       <div className="group">
         <button className="small-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)"><Icon name="undo" size={16} /></button>
@@ -54,7 +58,8 @@ export function TopBar() {
         <button className="small-btn" onClick={() => viewportApi.zoomToFit()} title="Zoom to fit everything (Shift+1)">Fit</button>
         <button className="small-btn" onClick={() => viewportApi.zoomToSelection()} disabled={!selection.length} title="Zoom to selection (Shift+2)">Sel</button>
       </div>
-      <button className={`small-btn${showDiag ? ' active' : ''}`} onClick={toggleDiag} title="Show stylus pressure / pointer diagnostics">Pen diagnostics</button>
+      <button className={`small-btn${showTips ? ' active' : ''}`} onClick={() => setTips(!showTips)} title="Tips & shortcuts"><Icon name="help" size={16} /><span className="label-text">Tips</span></button>
+      <button className={`small-btn${showDiag ? ' active' : ''}`} onClick={toggleDiag} title="Show stylus pressure / pointer diagnostics"><Icon name="pen" size={15} /><span className="label-text">Pen diagnostics</span></button>
       <button className="small-btn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle theme"><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button>
       <span className="badge" title="Runtime shell">{platform.kind}</span>
     </header>

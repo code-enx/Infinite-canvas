@@ -627,7 +627,9 @@ export function Canvas() {
       if (hit.type === 'connector') {
         const flip = () => { s.commit(); s.updateObjects({ [hit.id]: { from: hit.to, to: hit.from } }); };
         extra.push(
-          { label: hit.style === 'orthogonal' ? 'Make straight' : 'Route around objects', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { style: hit.style === 'orthogonal' ? 'straight' : 'orthogonal' } }); } },
+          { label: 'Curved', disabled: hit.style === 'curved', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { style: 'curved' } }); } },
+          { label: 'Angled (right-angle bends)', disabled: hit.style === 'orthogonal', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { style: 'orthogonal' } }); } },
+          { label: 'Straight', disabled: hit.style === 'straight', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { style: 'straight' } }); } },
           { label: 'Reverse direction', onSelect: flip },
           { label: hit.label ? 'Edit label…' : 'Add label…', onSelect: () => { const v = window.prompt('Connector label', hit.label); if (v !== null) { s.commit(); s.updateObjects({ [hit.id]: { label: v.trim() } }); } } },
           { label: 'Detach both ends', disabled: !hit.from.objectId && !hit.to.objectId, onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { from: { ...hit.from, objectId: null }, to: { ...hit.to, objectId: null } } }); } },
@@ -862,9 +864,7 @@ export function Canvas() {
 
       {objects.length === 0 && !liveStroke && (
         <div className="empty-hint">
-          <h2>Your board is empty</h2>
-          <p>Double-click anywhere to write. Drag images or links from your file manager or browser straight onto the board, or paste them. Press <kbd>P</kbd> for the pen, <kbd>R</kbd> for a rectangle, <kbd>Space</kbd>+drag or middle-mouse to pan, <kbd>Ctrl</kbd>+scroll to zoom.</p>
-          <p className="muted">Using a graphics tablet? Just start drawing — the pen always draws while the Select tool is active. Open <strong>Pen diagnostics</strong> in the top bar to check pressure.</p>
+          Double-click to write · drop images or links · <kbd>P</kbd> pen · <kbd>K</kbd> connector · <button className="link-btn" onClick={() => useStore.getState().setTips(true)}>more tips</button>
         </div>
       )}
     </div>

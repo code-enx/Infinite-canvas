@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { FONT_FAMILIES, type BoardObject, type ConnectorObject, type ImageObject, type LinkObject, type NoteObject, type ShapeObject, type StrokeObject } from '../model/types';
+import { FONT_ALIASES, FONT_FAMILIES, HIGHLIGHT_COLORS, type BoardObject, type ConnectorObject, type ImageObject, type LinkObject, type NoteObject, type ShapeObject, type StrokeObject } from '../model/types';
 import { pointAlong } from '../model/routing';
+import { splitHighlights, toggleHighlight } from '../model/highlight';
 import { cachedStrokePath } from './strokes';
 import { useStore } from '../store/useStore';
 import { hostOf, normalizeUrl } from '../model/document';
@@ -25,7 +26,7 @@ interface Props {
 }
 
 export function fontStack(name: string): string {
-  return FONT_FAMILIES[name] ?? name;
+  return FONT_FAMILIES[name] ?? FONT_FAMILIES[FONT_ALIASES[name]] ?? name;
 }
 
 /**
@@ -52,6 +53,13 @@ export const ObjectView = memo(function ObjectView({ object, selected, editing, 
     </div>
   );
 });
+
+/** Text with ==marker== spans rendered as highlighted runs (newlines preserved by CSS pre-wrap). */
+function renderHighlighted(text: string, color: string): React.ReactNode {
+  const parts = splitHighlights(text);
+  if (parts.length === 1 && !parts[0].hl) return text;
+  return parts.map((p, i) => (p.hl ? <mark key={i} className="hl" style={{ background: color }}>{p.text}</mark> : <span key={i}>{p.text}</span>));
+}
 
 // ---------------------------------------------------------------------------
 function NoteView({ o, editing, zoom }: { o: NoteObject; editing: boolean; zoom: number }) {
@@ -96,6 +104,14 @@ function NoteView({ o, editing, zoom }: { o: NoteObject; editing: boolean; zoom:
               e.preventDefault();
               setEditing(null);
             }
+            if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'h') {
+              e.preventDefault();
+              const r = toggleHighlight(e.currentTarget.value, e.currentTarget.selectionStart, e.currentTarget.selectionEnd);
+              useStore.getState().commit();
+              updateObjects({ [o.id]: { text: r.text } });
+              const ta = e.currentTarget;
+              requestAnimationFrame(() => ta.setSelectionRange(r.start, r.end));
+            }
             e.stopPropagation();
           }}
           onPointerDown={(e) => e.stopPropagation()}
@@ -105,7 +121,7 @@ function NoteView({ o, editing, zoom }: { o: NoteObject; editing: boolean; zoom:
           }}
         />
       ) : (
-        <div className="note-text">{o.text || <span className="note-placeholder">Double-click to write</span>}</div>
+        <div className="note-text">{o.text ? renderHighlighted(o.text, o.highlightColor ?? HIGHLIGHT_COLORS[0]) : <span className="note-placeholder">Double-click to write</span>}</div>
       )}
     </div>
   );

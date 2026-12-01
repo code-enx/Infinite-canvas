@@ -1,7 +1,7 @@
 {
   "name": "infinite-canvas",
   "productName": "Infinite Canvas",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "An infinite whiteboard for writing, drawing, planning and world-building.",
   "license": "MIT",
   "author": "Infinite Canvas contributors <infinitecanvas@example.com>",
@@ -25,29 +25,14 @@
   "build": {
     "appId": "io.github.infinitecanvas",
     "productName": "Infinite Canvas",
-    "directories": {
-      "output": "release"
-    },
+    "directories": { "output": "release" },
     "artifactName": "InfiniteCanvas-${version}-linux.${ext}",
-    "files": [
-      "main.cjs",
-      "preload.cjs",
-      "icons/**"
-    ],
-    "extraResources": [
-      {
-        "from": "../app/dist",
-        "to": "app"
-      }
-    ],
+    "files": ["main.cjs", "preload.cjs", "icons/**"],
+    "extraResources": [{ "from": "../app/dist", "to": "app" }],
     "linux": {
       "category": "Office;Graphics;",
       "icon": "icons",
-      "target": [
-        "AppImage",
-        "deb",
-        "rpm"
-      ],
+      "target": ["AppImage", "deb", "rpm"],
       "desktop": {
         "Name": "Infinite Canvas",
         "Comment": "Infinite whiteboard for stories, drawings and plans",
@@ -55,12 +40,6 @@
         "StartupWMClass": "infinite-canvas"
       }
     },
-    "fileAssociations": [
-      {
-        "ext": "icanvas.json",
-        "name": "Infinite Canvas project",
-        "mimeType": "application/x-infinite-canvas"
-      }
-    ]
+    "fileAssociations": [{ "ext": "icanvas.json", "name": "Infinite Canvas project", "mimeType": "application/x-infinite-canvas" }]
   }
 }

@@ -195,7 +195,7 @@ export function createConnector(
     locked: false,
     from,
     to,
-    style: 'orthogonal',
+    style: 'curved',
     stroke: '#64748b',
     strokeWidth: 2,
     arrowStart: false,
@@ -336,6 +336,7 @@ function sanitizeObject(raw: unknown): BoardObject | null {
         textColor: str(raw.textColor, '#1f2430'),
         fontSize: num(raw.fontSize, 16),
         fontFamily: str(raw.fontFamily, DEFAULT_FONT),
+        ...(typeof raw.highlightColor === 'string' ? { highlightColor: raw.highlightColor } : {}),
       };
     case 'image': {
       const assetId = typeof raw.assetId === 'string' ? raw.assetId : null;
@@ -415,7 +416,7 @@ function sanitizeObject(raw: unknown): BoardObject | null {
         type: 'connector',
         from,
         to,
-        style: raw.style === 'straight' ? 'straight' : 'orthogonal',
+        style: raw.style === 'straight' || raw.style === 'orthogonal' ? raw.style : 'curved',
         stroke: str(raw.stroke, '#64748b'),
         strokeWidth: Math.max(1, num(raw.strokeWidth, 2)),
         arrowStart: raw.arrowStart === true,

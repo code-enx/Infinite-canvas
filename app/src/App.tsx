@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Canvas } from './canvas/Canvas';
+import { Canvas, viewportApi } from './canvas/Canvas';
 import { Toolbar } from './components/Toolbar';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
@@ -8,18 +8,20 @@ import { useKeyboard } from './hooks/useKeyboard';
 import { useFileActions } from './hooks/useFileActions';
 import { useStore, type PenSettings, type RecentProject, type Theme } from './store/useStore';
 import { StartScreen } from './components/StartScreen';
+import { TipsPanel } from './components/TipsPanel';
 import { parseProject } from './model/document';
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
 
 export default function App() {
   useKeyboard();
-  const { save } = useFileActions();
+  const { save, saveAs, newProject, open } = useFileActions();
   const theme = useStore((s) => s.theme);
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const showDiag = useStore((s) => s.showPenDiagnostics);
   const toast = useStore((s) => s.toast);
   const showHome = useStore((s) => s.showHome);
+  const showTips = useStore((s) => s.showTips);
   const [ready, setReady] = useState(false);
   const [closePrompt, setClosePrompt] = useState(false);
   const [recovered, setRecovered] = useState(false);
@@ -152,6 +154,31 @@ export default function App() {
     }
   }, [ready]);
 
+  // ---- native menu (desktop) ---------------------------------------------------
+  useEffect(() => {
+    const onMenu = (e: Event) => {
+      const action = (e as CustomEvent<string>).detail;
+      const s = useStore.getState();
+      switch (action) {
+        case 'new': newProject(); break;
+        case 'open': void open(); break;
+        case 'recent': s.setHome(true); break;
+        case 'save': void save(); break;
+        case 'saveAs': void saveAs(); break;
+        case 'zoomIn': viewportApi.zoomBy(1.2); break;
+        case 'zoomOut': viewportApi.zoomBy(1 / 1.2); break;
+        case 'zoomReset': viewportApi.resetZoom(); break;
+        case 'zoomFit': viewportApi.zoomToFit(); break;
+        case 'sidebar': s.toggleSidebar(); break;
+        case 'theme': s.setTheme(s.theme === 'dark' ? 'light' : 'dark'); break;
+        case 'pen': s.togglePenDiagnostics(); break;
+        case 'tips': s.setTips(!s.showTips); break;
+      }
+    };
+    window.addEventListener('ic:menu', onMenu);
+    return () => window.removeEventListener('ic:menu', onMenu);
+  }, [newProject, open, save, saveAs]);
+
   if (!ready) return <div className="splash">Loading…</div>;
 
   return (
@@ -168,6 +195,7 @@ export default function App() {
               Restored your last autosaved session. <button className="small-btn" onClick={() => setRecovered(false)}>OK</button>
             </div>
           )}
+          {showTips && <TipsPanel />}
           {showHome && <StartScreen restored={homeRestored} />}
           {toast && <div className="toast">{toast}</div>}
           {closePrompt && (

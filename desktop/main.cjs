@@ -218,12 +218,55 @@ function setWindowOpaque(win) {
   } catch { /* not X11 / no xprop */ }
 }
 
-// Minimal application menu (shortcuts are handled inside the renderer).
+// Application menu. Actions are forwarded to the renderer (which owns the document); shortcuts
+// are shown but not registered here so the in-app key handling stays the single source of truth.
 function buildMenu() {
+  const send = (action) => () => {
+    const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+    if (w) w.webContents.send('menu:action', action);
+  };
+  const item = (label, action, accelerator) => ({ label, accelerator, registerAccelerator: false, click: send(action) });
   const template = [
-    { label: 'File', submenu: [{ role: 'quit' }] },
+    {
+      label: 'File',
+      submenu: [
+        item('New Project', 'new', 'CmdOrCtrl+N'),
+        item('Open…', 'open', 'CmdOrCtrl+O'),
+        item('Recent Projects…', 'recent'),
+        { type: 'separator' },
+        item('Save', 'save', 'CmdOrCtrl+S'),
+        item('Save As…', 'saveAs', 'CmdOrCtrl+Shift+S'),
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
     { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
-    { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    {
+      label: 'View',
+      submenu: [
+        item('Zoom In', 'zoomIn', 'CmdOrCtrl+='),
+        item('Zoom Out', 'zoomOut', 'CmdOrCtrl+-'),
+        item('Reset Zoom', 'zoomReset', 'CmdOrCtrl+0'),
+        item('Fit Everything', 'zoomFit', 'Shift+1'),
+        { type: 'separator' },
+        item('Boards Panel', 'sidebar', 'CmdOrCtrl+B'),
+        item('Toggle Dark Mode', 'theme'),
+        item('Pen Diagnostics', 'pen'),
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        { role: 'reload' },
+        { role: 'toggleDevTools' },
+      ],
+    },
+    {
+      label: 'Help',
+      submenu: [
+        item('Tips & Shortcuts', 'tips'),
+        { type: 'separator' },
+        { label: 'Website', click: () => shell.openExternal('https://code-enx.github.io/Infinite-canvas/') },
+        { label: 'Report an Issue', click: () => shell.openExternal('https://github.com/code-enx/Infinite-canvas/issues') },
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }

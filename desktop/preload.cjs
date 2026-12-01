@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('icDesktop', {
 });
 // Main wants to close a window with unsaved changes → the renderer shows the Save/Don't save/Cancel prompt.
 ipcRenderer.on('app:confirm-close', () => window.dispatchEvent(new Event('ic:confirm-close')));
+ipcRenderer.on('menu:action', (_e, action) => window.dispatchEvent(new CustomEvent('ic:menu', { detail: action })));
 // Main asks us to save before closing (user chose "Save" in the native dialog).
 ipcRenderer.on('app:request-save', () => window.dispatchEvent(new Event('ic:request-save')));
 

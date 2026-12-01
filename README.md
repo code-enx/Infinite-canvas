@@ -61,10 +61,18 @@ cd ../desktop && npm install && npm start   # desktop window with native file di
   high-rate sampling, stabiliser, opacity (highlighter), eraser. A **Pen diagnostics** panel shows
   exactly what your tablet is reporting.
 - **Connectors** (K): drag from one object to another — the ends snap on magnetically, follow the
-  objects when they move, and the line routes around whatever sits in between with right-angle
-  bends (or a straight line). Arrowheads, colour, width, label; drag an end to re-attach or free it;
+  objects when they move, and the line is a smooth node-editor style curve that bends around
+  whatever sits in between (angled or straight lines are a click away). Arrowheads, colour, width,
+  label; drag an end to re-attach or free it;
   remove with Delete, the eraser, the toolbar button or the context menu. Deleting an object keeps
   its connectors as free lines. (`app/src/model/routing.ts`)
+- **Highlighter for words**: select words inside a note and press the Highlight button (or
+  Ctrl+Shift+H) to put a marker colour behind just those words; six colours per note. Stored as
+  `==markers==` in the text, so it survives copy/paste and older versions.
+- **Fonts**, all bundled and offline: Inter, Nunito, Manrope, Lora, Playfair Display, Source Serif,
+  Caveat (handwriting), JetBrains Mono. The font menu previews each one.
+- **Layout**: tools in a vertical rail on the left, per-tool options at the bottom, File ▾ menu and a
+  Tips card in the top bar; everything reflows cleanly down to a half-screen tiled window.
 - **Start screen**: every launch opens with New / Open / Continue and a list of recent projects
   that open with one click (Home button in the top bar brings it back).
 - Undo/redo (per board), multiple boards per project (create/rename/duplicate/delete/filter).
@@ -81,6 +89,7 @@ cd ../desktop && npm install && npm start   # desktop window with native file di
 | Shift+1 / Shift+2 | Fit all / fit selection | Ctrl+] / [ (+Shift) | Forward / back (to front / back) |
 | Enter | Edit selected text / link / checklist | Ctrl+L | Lock / unlock |
 | Delete | Delete selection | Ctrl+B | Toggle boards panel |
+| Ctrl+Shift+H (while editing) | Highlight / un-highlight selected words | Esc | Close Tips / stop editing |
 
 ## Tablet note (Huion H950P and others)
 

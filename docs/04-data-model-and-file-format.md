@@ -93,7 +93,7 @@ cannot fully show instead of silently dropping the connectors). One object type 
 { "id": "…", "type": "connector", "x": 0, "y": 0, "w": 0, "h": 0, "rotation": 0, "locked": false,
   "from": { "objectId": "abc" | null, "x": 280, "y": 250 },   // attached end: objectId set, x/y = last anchor
   "to":   { "objectId": null, "x": 900, "y": 420 },           // free end: x/y is the point itself
-  "style": "orthogonal" | "straight",
+  "style": "curved" | "orthogonal" | "straight",   // 0.4.0: "curved" (default) — missing/unknown → curved
   "stroke": "#64748b", "strokeWidth": 2, "arrowStart": false, "arrowEnd": true, "label": "",
   "points": [[280, 250], [402, 250], [402, 420], [900, 420]] } // cached route (world px)
 ```
@@ -139,3 +139,23 @@ the margin cannot be kept, the line still goes around its body rather than throu
 
 ## Preferences (not part of the project)
 `prefs.json` in userData: theme, pen settings, last location, recent files, window bounds.
+
+## 0.4.0 additions (still format version 3)
+
+Purely additive, so no version bump; 0.2/0.3 builds load 0.4 files and simply ignore what they don't know.
+
+* **Connector `style: "curved"`** — the new default. A smooth cubic Bézier that leaves and enters its
+  objects perpendicular to the attached sides (node-editor style). If the direct curve would cross
+  another object or sweep back through its own terminals, the router falls back to the obstacle-avoiding
+  orthogonal route with rounded (filleted) elbows, so it never shows a hard corner. Files that say
+  `"orthogonal"` or `"straight"` keep that style; a missing style now means curved.
+* **Text highlights** live *inside* `text` as `==marker==` runs (the Obsidian / Markdown-extra
+  convention), e.g. `"Plan the ==launch== week"`. The display turns each run into a coloured `<mark>`;
+  the editor shows the markers so they can be removed by hand. Markers that are empty (`====`),
+  unbalanced, or span a newline are rendered literally. Keeping highlights in the string means
+  undo, search, copy-paste and older builds all work with zero special cases.
+* **`note.highlightColor`** (optional, CSS colour) — background for that note's highlight runs.
+  Omitted → the first entry of `HIGHLIGHT_COLORS` (`#fde68a`).
+* **New `fontFamily` names**: `Nunito`, `Manrope`, `Lora`, `Playfair Display`, `Source Serif`,
+  `Caveat`, `JetBrains Mono` (all bundled, OFL). The old names `Serif` and `Mono` still load and
+  resolve to Source Serif / JetBrains Mono.

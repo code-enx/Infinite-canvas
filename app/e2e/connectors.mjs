@@ -50,14 +50,18 @@ let c = o.find((x) => x.type === 'connector');
 check('connector created and attached A→B', !!c && c.from.objectId === 'A' && c.to.objectId === 'B', JSON.stringify(c?.points));
 check('tool returns to select after connecting', (await S()).tool === 'select');
 check('connector is selected', (await S()).selection[0] === c?.id);
-check('straight run → 2 points', c?.points.length === 2);
+check('default style is curved and a level run is a clean line', c?.style === 'curved' && c.points.every((p) => Math.abs(p[1] - c.points[0][1]) < 0.01));
 await page.screenshot({ path: '/tmp/shot-connected.png' });
 
 // ---- move B down: endpoints follow
 await page.evaluate(() => { const s = window.__icStore.getState(); s.commit(); s.updateObjects({ B: { y: 500 } }); });
 o = await objs(); c = o.find((x) => x.type === 'connector');
 check('endpoint follows moved object', c.to.y > 480 && c.to.x <= 700, `to=${c.to.x},${c.to.y}`);
-check('orthogonal bends appear', c.points.length >= 3 && c.points.every((p, i) => i === 0 || p[0] === c.points[i-1][0] || p[1] === c.points[i-1][1]));
+check('curve bends smoothly (many short steps, leaves horizontally)', c.points.length > 12 && Math.abs(c.points[1][1] - c.points[0][1]) < 1 && c.points.every((p, i) => i === 0 || Math.hypot(p[0] - c.points[i-1][0], p[1] - c.points[i-1][1]) < 40));
+await page.evaluate(() => { const s = window.__icStore.getState(); const k = s.board().objects.find((x) => x.type === 'connector'); s.commit(); s.updateObjects({ [k.id]: { style: 'orthogonal' } }); });
+o = await objs(); c = o.find((x) => x.type === 'connector');
+check('angled style gives right-angle elbows', c.points.length >= 3 && c.points.every((p, i) => i === 0 || p[0] === c.points[i-1][0] || p[1] === c.points[i-1][1]));
+await page.evaluate(() => { const s = window.__icStore.getState(); const k = s.board().objects.find((x) => x.type === 'connector'); s.updateObjects({ [k.id]: { style: 'curved' } }); });
 
 // ---- drop an obstacle on the line: route avoids it
 await page.evaluate(() => { const s = window.__icStore.getState(); s.commit(); s.addObjects([{ id: 'X', type: 'shape', shape: 'rect', x: 420, y: 150, w: 120, h: 300, rotation: 0, locked: false, stroke: '#ef4444', strokeWidth: 2, fill: '#ef444433' }], false); });
@@ -171,6 +175,61 @@ check('Esc continues to the restored board', !(await page.$('.home')));
 check('restored board still has the connector', (await objs()).some((x) => x.type === 'connector' && x.to.objectId === 'A'));
 await page.click('button[title^="Start screen"]');
 check('Home button reopens the start screen', await page.isVisible('.home'));
+
+// ---- highlight marker
+await page.keyboard.press('Escape');
+await page.evaluate(() => { const s = window.__icStore.getState(); s.setHome(false); s.addObjects([{ id: 'H', type: 'note', kind: 'text', x: 100, y: 650, w: 300, h: 40, rotation: 0, locked: false, text: 'plain and bright words', color: '#ffffff', textColor: '#1f2937', fontSize: 16, fontFamily: 'Inter' }], false); s.setSelection(['H']); s.setEditing('H'); });
+await page.waitForSelector('.note-editor');
+await page.evaluate(() => { const ta = document.querySelector('.note-editor'); ta.focus(); ta.setSelectionRange(10, 16); });
+await page.click('.toolbar.sub .hl-btn');
+await page.waitForTimeout(60); // the button re-focuses the editor on the next frame
+let H = (await objs()).find((x) => x.id === 'H');
+check('Highlight button wraps the selected words with == markers', H.text === 'plain and ==bright== words', H.text);
+await page.evaluate(() => { const ta = document.querySelector('.note-editor'); ta.focus(); ta.setSelectionRange(1, 1); });
+await page.keyboard.press('Control+Shift+H');
+H = (await objs()).find((x) => x.id === 'H');
+check('Ctrl+Shift+H highlights the word under the caret', H.text === '==plain== and ==bright== words', H.text);
+await page.evaluate(() => window.__icStore.getState().setEditing(null));
+await page.waitForTimeout(50);
+const marks = await page.$$eval('[data-oid="H"] mark.hl', (m) => m.map((e) => [e.textContent, getComputedStyle(e).backgroundColor]));
+check('rendered as coloured marks when not editing', marks.length === 2 && marks[0][0] === 'plain' && marks[0][1] !== 'rgba(0, 0, 0, 0)', JSON.stringify(marks));
+await page.locator('.toolbar.sub .swatch[title="Highlight colour"]').nth(1).click();
+await page.evaluate(() => window.__icStore.getState().setSelection(['H']));
+H = (await objs()).find((x) => x.id === 'H');
+check('highlight colour swatch sets highlightColor', typeof H.highlightColor === 'string');
+
+// ---- layout: tools on the left, options at the bottom; File menu; Tips
+const stage = await (await page.$('.stage')).boundingBox();
+const toolsBox = await (await page.$('.toolbar.tools')).boundingBox();
+const subBox = await (await page.$('.toolbar-wrap')).boundingBox();
+check('tool rail sits on the left edge of the stage, vertical', toolsBox.x - stage.x < 40 && toolsBox.height > toolsBox.width * 3, JSON.stringify(toolsBox));
+check('option bars stay at the bottom centre', subBox.y + subBox.height > stage.y + stage.height - 40 && subBox.width > subBox.height * 3 && Math.abs(subBox.x + subBox.width / 2 - (stage.x + stage.width / 2)) < 4, JSON.stringify(subBox));
+await page.click('.dropdown > button');
+check('File dropdown lists New/Open/Recent/Save/Save as', (await page.textContent('.dropdown-menu')).includes('Save as') && (await page.$$('.dropdown-item')).length >= 5);
+await page.click('.dropdown-item:has-text("Recent projects")');
+check('Recent projects… opens the start screen', await page.isVisible('.home'));
+await page.keyboard.press('Escape');
+await page.click('button[title="Tips & shortcuts"]');
+check('Tips button opens the tips card', await page.isVisible('.modal.tips'));
+await page.keyboard.press('Escape');
+check('Esc closes it', !(await page.$('.modal.tips')));
+// native-menu bridge: the same action events the Electron menu sends
+await page.evaluate(() => window.dispatchEvent(new CustomEvent('ic:menu', { detail: 'tips' })));
+check('menu action "tips" toggles the panel', await page.isVisible('.modal.tips'));
+await page.evaluate(() => window.dispatchEvent(new CustomEvent('ic:menu', { detail: 'tips' })));
+
+// ---- narrow window (split screen): nothing overflows the top bar
+await page.setViewportSize({ width: 900, height: 600 });
+await page.waitForTimeout(100);
+const overflow = await page.evaluate(() => { const tb = document.querySelector('.topbar'); return tb.scrollWidth - tb.clientWidth; });
+check('900px wide: top bar has no horizontal overflow', overflow <= 0, String(overflow));
+const stage2 = await (await page.$('.stage')).boundingBox();
+const subBox2 = await (await page.$('.toolbar.sub')).boundingBox();
+const toolsBox2 = await (await page.$('.toolbar.tools')).boundingBox();
+check('900px wide: bottom option bar fits inside the stage and clears the tool rail', subBox2.x >= toolsBox2.x + toolsBox2.width && subBox2.x + subBox2.width <= stage2.x + stage2.width, JSON.stringify([subBox2, toolsBox2]));
+check('600px tall: tool rail still fits', toolsBox2.y >= stage2.y && toolsBox2.y + toolsBox2.height <= stage2.y + stage2.height, JSON.stringify(toolsBox2));
+await page.screenshot({ path: '/tmp/shot-narrow.png' });
+await page.setViewportSize({ width: 1280, height: 800 });
 
 console.log(`\n${n - fails}/${n} checks passed`);
 await browser.close();
