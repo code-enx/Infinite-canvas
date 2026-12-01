@@ -4,6 +4,7 @@ import { hasHighlight, stripHighlights, toggleHighlight } from '../model/highlig
 import { imageFromBlob, pickImageFiles } from '../canvas/importers';
 import { viewportApi } from '../canvas/Canvas';
 import { Icon } from './Icon';
+import { useFilePicker } from './FilePickerContext';
 
 const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = [
   { id: 'select', label: 'Select / move', key: 'V', icon: 'select' },
@@ -24,6 +25,8 @@ const PEN_COLORS = ['#1f2937', '#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5
 
 export function Toolbar() {
   const tool = useStore((s) => s.tool);
+  const platform = useStore((s) => s.platform);
+  const { pickImages } = useFilePicker();
   const setTool = useStore((s) => s.setTool);
   const pen = useStore((s) => s.pen);
   const setPen = useStore((s) => s.setPen);
@@ -52,7 +55,7 @@ export function Toolbar() {
   const addObjects = useStore((s) => s.addObjects);
 
   const importImages = async () => {
-    const files = await pickImageFiles();
+    const files = platform.kind === 'electron' ? (await pickImages()) ?? [] : await pickImageFiles();
     if (!files.length) return;
     const c = viewportApi.centerWorld();
     const notesOut: string[] = [];

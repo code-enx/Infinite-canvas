@@ -11,6 +11,11 @@ VERSION=$(node -p "require('./desktop/package.json').version")
 OUT="release/InfiniteCanvas"
 rm -rf "$OUT" && mkdir -p release
 cp -r desktop/release/linux-unpacked "$OUT"
+# Retain Chromium's English variants and Tamil locale resources while removing unrelated packs
+# to keep the portable download lean. The app's own UI strings are currently English.
+if [ -d "$OUT/locales" ]; then
+  find "$OUT/locales" -maxdepth 1 -type f ! -name 'en-US.pak' ! -name 'en-GB.pak' ! -name 'ta.pak' -delete
+fi
 cp -r desktop/icons "$OUT/icons"
 cat > "$OUT/install.sh" <<'INSTALL'
 #!/usr/bin/env bash

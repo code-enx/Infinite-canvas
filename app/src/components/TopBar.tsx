@@ -4,6 +4,7 @@ import { useFileActions } from '../hooks/useFileActions';
 import { countWords } from '../model/document';
 import { Icon } from './Icon';
 import { FileMenu } from './FileMenu';
+import { HelpMenu } from './HelpMenu';
 
 export function TopBar() {
   const theme = useStore((s) => s.theme);
@@ -23,8 +24,6 @@ export function TopBar() {
   const setHome = useStore((s) => s.setHome);
   const platform = useStore((s) => s.platform);
   const { save } = useFileActions();
-  const setTips = useStore((s) => s.setTips);
-  const showTips = useStore((s) => s.showTips);
 
   const words = board.objects.reduce((n, o) => n + (o.type === 'note' ? countWords(o.text) : o.type === 'checklist' ? o.items.reduce((m, i) => m + countWords(i.text), 0) : 0), 0);
   const tasks = board.objects.reduce((a, o) => (o.type === 'checklist' ? { done: a.done + o.items.filter((i) => i.done).length, total: a.total + o.items.length } : a), { done: 0, total: 0 });
@@ -58,10 +57,13 @@ export function TopBar() {
         <button className="small-btn" onClick={() => viewportApi.zoomToFit()} title="Zoom to fit everything (Shift+1)">Fit</button>
         <button className="small-btn" onClick={() => viewportApi.zoomToSelection()} disabled={!selection.length} title="Zoom to selection (Shift+2)">Sel</button>
       </div>
-      <button className={`small-btn${showTips ? ' active' : ''}`} onClick={() => setTips(!showTips)} title="Tips & shortcuts"><Icon name="help" size={16} /><span className="label-text">Tips</span></button>
+      <HelpMenu />
       <button className={`small-btn${showDiag ? ' active' : ''}`} onClick={toggleDiag} title="Show stylus pressure / pointer diagnostics"><Icon name="pen" size={15} /><span className="label-text">Pen diagnostics</span></button>
       <button className="small-btn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle theme"><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /></button>
       <span className="badge" title="Runtime shell">{platform.kind}</span>
+      {platform.kind === 'electron' && (
+        <button className="small-btn close-app-btn" onClick={() => window.icDesktop?.closeWindow()} title="Close Infinite Canvas" aria-label="Close Infinite Canvas"><Icon name="close" size={17} /></button>
+      )}
     </header>
   );
 }

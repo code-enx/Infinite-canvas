@@ -19,6 +19,7 @@ export function FileMenu() {
   const location = useStore((s) => s.location);
   const setHome = useStore((s) => s.setHome);
   const platform = useStore((s) => s.platform);
+  const quitShortcut = /Mac/i.test(navigator.platform) ? '⌘Q' : 'Ctrl+Q';
   const { newProject, open: openFile, save, saveAs } = useFileActions();
 
   useEffect(() => {
@@ -46,11 +47,11 @@ export function FileMenu() {
     { label: 'Save as…', shortcut: 'Ctrl+Shift+S', onSelect: () => void saveAs() },
   ];
   if (platform.kind === 'electron') {
-    items.push({ separator: true, label: '' }, { label: 'Quit', shortcut: 'Super+Q', onSelect: () => window.close() });
+    items.push({ separator: true, label: '' }, { label: 'Quit', shortcut: quitShortcut, onSelect: () => window.icDesktop?.closeWindow() });
   }
 
   return (
-    <div className="dropdown" ref={ref}>
+    <div className="dropdown file-dropdown" ref={ref}>
       <button className={`small-btn${open ? ' active' : ''}${dirty ? ' has-dot' : ''}`} onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} title={location ?? 'Not saved to a file yet'}>
         File
         <Icon name="chevron" size={14} />
@@ -63,6 +64,7 @@ export function FileMenu() {
             ) : (
               <button
                 key={i}
+                type="button"
                 role="menuitem"
                 className="dropdown-item"
                 disabled={it.disabled}

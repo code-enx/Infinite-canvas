@@ -22,6 +22,7 @@ import { ObjectView } from './ObjectView';
 import { strokeHit, strokeToPath } from './strokes';
 import { hasRealPressure, isBarrelButton, isEraserButton, PenStats, samplesFromEvent } from './penInput';
 import { ContextMenu, type MenuItem } from '../components/ContextMenu';
+import { useFilePicker } from '../components/FilePickerContext';
 
 type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
@@ -53,6 +54,7 @@ const HANDLE_CURSORS: Record<Handle, string> = {
 };
 
 export function Canvas() {
+  const { saveImageFile } = useFilePicker();
   const rootRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<Gesture | null>(null);
   const touchesRef = useRef(new Map<number, Point>());
@@ -642,7 +644,15 @@ export function Canvas() {
         const asset = hit.assetId ? s.project.assets[hit.assetId] : undefined;
         extra.push(
           { label: 'Reset to original size', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { w: hit.naturalW, h: hit.naturalH } }); } },
-          { label: asset ? 'Export original image…' : 'Open image source', onSelect: () => (asset ? void s.platform.exportDataUrl(asset.data, asset.name) : hit.src && void s.platform.openExternal(hit.src)) },
+          {
+            label: asset ? 'Export original image…' : 'Open image source',
+            onSelect: () => {
+              if (asset) {
+                if (s.platform.kind === 'electron') void saveImageFile(asset.data, asset.name);
+                else void s.platform.exportDataUrl(asset.data, asset.name);
+              } else if (hit.src) void s.platform.openExternal(hit.src);
+            },
+          },
           { separator: true },
         );
       }
@@ -864,7 +874,7 @@ export function Canvas() {
 
       {objects.length === 0 && !liveStroke && (
         <div className="empty-hint">
-          Double-click to write · drop images or links · <kbd>P</kbd> pen · <kbd>K</kbd> connector · <button className="link-btn" onClick={() => useStore.getState().setTips(true)}>more tips</button>
+          Double-click to write · drop images or links · <kbd>P</kbd> pen · <kbd>K</kbd> connector · <button className="link-btn" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); useStore.getState().setTips(true); }}>more tips</button>
         </div>
       )}
     </div>

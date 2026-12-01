@@ -18,6 +18,8 @@ const { app, BrowserWindow, dialog, ipcMain, shell, Menu, net } = require('elect
 const fs = require('node:fs/promises');
 const fssync = require('node:fs');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 
 const isDev = process.argv.includes('--dev');
 const DEV_URL = process.env.IC_DEV_URL || 'http://localhost:5173';
@@ -47,7 +49,7 @@ const BACKUP_COUNT = 3;
 async function atomicWrite(target, contents) {
   const dir = path.dirname(target);
   await fs.mkdir(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(target)}.tmp-${process.pid}-${Date.now()}`);
+  const tmp = path.join(dir, `.${path.basename(target)}.tmp-${process.pid}-${randomUUID()}`);
   const fh = await fs.open(tmp, 'w');
   try {
     await fh.writeFile(contents, 'utf8');
@@ -74,6 +76,45 @@ async function readPrefs() {
   } catch {
     return {};
   }
+}
+
+let prefsWriteQueue = Promise.resolve();
+
+const WEBSITE_URL = 'https://code-enx.github.io/Infinite-canvas/';
+const ISSUES_URL = 'https://github.com/code-enx/Infinite-canvas/issues';
+
+async function openExternalUrl(url) {
+  let target;
+  try { target = new URL(url); } catch { throw new Error('The link is not a valid URL.'); }
+  if (target.protocol === 'mailto:') { await shell.openExternal(target.href); return; }
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error('Only web links can be opened externally.');
+
+  // Electron's Linux shell helper can fail silently on minimal desktops without a registered
+  // default browser. Try the desktop-standard launcher explicitly, then fall back to Electron.
+  if (process.platform === 'linux') {
+    try {
+      await new Promise((resolve, reject) => {
+        const child = spawn('xdg-open', [target.href], { stdio: 'ignore' });
+        child.once('error', reject);
+        child.once('close', (code) => code === 0 ? resolve() : reject(new Error(`xdg-open exited with status ${code}`)));
+      });
+      return;
+    } catch (xdgError) {
+      try { await shell.openExternal(target.href); return; }
+      catch (shellError) {
+        throw new Error(`Could not launch the system browser. ${String(shellError?.message ?? xdgError)}`);
+      }
+    }
+  }
+  await shell.openExternal(target.href);
+}
+
+function openExternalFromMenu(url) {
+  void openExternalUrl(url).catch((error) => {
+    const message = `${url}\n\n${String(error?.message ?? error)}\n\nCheck that a default browser is installed and configured.`;
+    console.error(`[external-link] ${message}`);
+    dialog.showErrorBox('Could not open link', message);
+  });
 }
 
 function createWindow() {
@@ -221,6 +262,14 @@ function setWindowOpaque(win) {
 // Application menu. Actions are forwarded to the renderer (which owns the document); shortcuts
 // are shown but not registered here so the in-app key handling stays the single source of truth.
 function buildMenu() {
+  // The renderer has its own anchored File/Help menus. On Linux, the native Electron menubar
+  // duplicates those controls and some compositors display its popup detached from the window.
+  // Remove it so users get one consistent, correctly positioned in-app menu.
+  if (process.platform === 'linux') {
+    Menu.setApplicationMenu(null);
+    return;
+  }
+
   const send = (action) => () => {
     const w = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
     if (w) w.webContents.send('menu:action', action);
@@ -263,8 +312,8 @@ function buildMenu() {
       submenu: [
         item('Tips & Shortcuts', 'tips'),
         { type: 'separator' },
-        { label: 'Website', click: () => shell.openExternal('https://code-enx.github.io/Infinite-canvas/') },
-        { label: 'Report an Issue', click: () => shell.openExternal('https://github.com/code-enx/Infinite-canvas/issues') },
+        { label: 'Website', click: () => openExternalFromMenu(WEBSITE_URL) },
+        { label: 'Report an Issue', click: () => openExternalFromMenu(ISSUES_URL) },
       ],
     },
   ];
@@ -272,6 +321,89 @@ function buildMenu() {
 }
 
 // ---- IPC -------------------------------------------------------------------
+ipcMain.on('app:close-window', (e) => {
+  // Go through BrowserWindow.close() so the existing save-before-close guard still runs.
+  BrowserWindow.fromWebContents(e.sender)?.close();
+});
+
+ipcMain.handle('fs:specialFolders', async () => {
+  const candidates = [
+    { label: 'Home', path: app.getPath('home') },
+    { label: 'Documents', path: app.getPath('documents') },
+    { label: 'Downloads', path: app.getPath('downloads') },
+    { label: 'Pictures', path: app.getPath('pictures') },
+    { label: 'Computer', path: path.parse(app.getPath('home')).root },
+  ];
+  const seen = new Set();
+  return candidates.filter((folder) => {
+    if (seen.has(folder.path) || !fssync.existsSync(folder.path)) return false;
+    seen.add(folder.path);
+    try { return fssync.statSync(folder.path).isDirectory(); } catch { return false; }
+  });
+});
+
+ipcMain.handle('fs:listDirectory', async (_e, directory, relativeTo) => {
+  if (typeof directory !== 'string' || !directory.trim()) throw new Error('Folder path is empty');
+  const home = app.getPath('home');
+  let requested = directory.trim();
+  if (requested === '~') requested = home;
+  else if (requested.startsWith(`~${path.sep}`)) requested = path.join(home, requested.slice(2));
+  let base = typeof relativeTo === 'string' && relativeTo ? relativeTo : home;
+  if (base === '~') base = home;
+  const absolute = path.resolve(base, requested);
+  const children = await fs.readdir(absolute, { withFileTypes: true });
+  const entries = [];
+  for (const child of children) {
+    const fullPath = path.join(absolute, child.name);
+    try {
+      const stat = await fs.stat(fullPath); // follows directory symlinks, like a normal file browser
+      if (!stat.isDirectory() && !stat.isFile()) continue;
+      entries.push({ name: child.name, path: fullPath, isDirectory: stat.isDirectory(), size: stat.isFile() ? stat.size : 0, modifiedAt: stat.mtimeMs });
+    } catch {
+      // Skip broken links and entries the user cannot stat; the rest of the folder remains usable.
+    }
+  }
+  entries.sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  return { path: absolute, parentPath: path.dirname(absolute) === absolute ? null : path.dirname(absolute), entries };
+});
+
+ipcMain.handle('fs:createDirectory', async (_e, parentPath, name) => {
+  if (typeof parentPath !== 'string' || typeof name !== 'string' || !name.trim() || name.trim() === '.' || name.trim() === '..' || name.includes('/') || name.includes(String.fromCharCode(92))) throw new Error('Invalid folder name');
+  const destination = path.join(path.resolve(parentPath), name.trim());
+  await fs.mkdir(destination);
+});
+
+ipcMain.handle('fs:readImageFile', async (_e, filePath) => {
+  if (typeof filePath !== 'string') throw new Error('Invalid image path');
+  const mimeByExtension = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+    '.gif': 'image/gif', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif',
+  };
+  const absolute = path.resolve(filePath);
+  const mime = mimeByExtension[path.extname(absolute).toLowerCase()];
+  if (!mime) throw new Error('Unsupported image format');
+  const stat = await fs.stat(absolute);
+  if (!stat.isFile()) throw new Error('Selected image is not a file');
+  if (stat.size > 50 * 1024 * 1024) throw new Error('Images must be 50 MB or smaller');
+  const contents = await fs.readFile(absolute);
+  return { name: path.basename(absolute), mime, dataUrl: `data:${mime};base64,${contents.toString('base64')}` };
+});
+
+ipcMain.handle('fs:writeDataUrl', async (_e, filePath, dataUrl) => {
+  if (typeof filePath !== 'string' || typeof dataUrl !== 'string') throw new Error('Invalid image save request');
+  const absolute = path.resolve(filePath);
+  const mimeByExtension = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+    '.gif': 'image/gif', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif',
+  };
+  const mime = mimeByExtension[path.extname(absolute).toLowerCase()];
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
+  if (!mime || !match || match[1].toLowerCase() !== mime) throw new Error('Image format does not match the file extension');
+  const contents = Buffer.from(match[2], 'base64');
+  if (contents.length > 50 * 1024 * 1024) throw new Error('Images must be 50 MB or smaller');
+  await fs.writeFile(absolute, contents);
+});
+
 ipcMain.handle('fs:saveFile', async (_e, filePath, contents) => {
   if (typeof filePath !== 'string' || typeof contents !== 'string') throw new Error('bad args');
   await rotateBackups(filePath);
@@ -332,14 +464,20 @@ ipcMain.handle('autosave:clear', async () => {
 });
 
 ipcMain.handle('prefs:get', async (_e, key) => (await readPrefs())[key]);
-ipcMain.handle('prefs:set', async (_e, key, value) => {
-  const prefs = await readPrefs();
-  prefs[key] = value;
-  await atomicWrite(prefsPath(), JSON.stringify(prefs, null, 2));
+ipcMain.handle('prefs:set', (_e, key, value) => {
+  const write = prefsWriteQueue.then(async () => {
+    const prefs = await readPrefs();
+    prefs[key] = value;
+    await atomicWrite(prefsPath(), JSON.stringify(prefs, null, 2));
+  });
+  // Keep the queue usable after a failed write while still reporting the current failure to IPC.
+  prefsWriteQueue = write.catch(() => {});
+  return write;
 });
 
 ipcMain.handle('shell:openExternal', async (_e, url) => {
-  if (typeof url === 'string' && /^(https?|mailto):/i.test(url)) await shell.openExternal(url);
+  if (typeof url !== 'string') throw new Error('A link URL is required.');
+  await openExternalUrl(url);
 });
 
 // Download an image for "drag from website" (the renderer may be blocked by CORS; main is not).

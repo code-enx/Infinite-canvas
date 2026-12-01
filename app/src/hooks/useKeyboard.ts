@@ -3,19 +3,23 @@ import { useStore, type Tool } from '../store/useStore';
 import { isTypingTarget, viewportApi } from '../canvas/Canvas';
 import { useFileActions } from './useFileActions';
 import { imageFromBlob, pickImageFiles } from '../canvas/importers';
+import { useFilePicker } from '../components/FilePickerContext';
 
 const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', t: 'text', n: 'note', c: 'checklist', l: 'link', r: 'rect', o: 'ellipse', p: 'pen', e: 'eraser', k: 'connector' };
 
 export function useKeyboard() {
   const { newProject, open, save, saveAs } = useFileActions();
+  const { pickImages } = useFilePicker();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('.file-picker')) return;
       const s = useStore.getState();
       const mod = e.ctrlKey || e.metaKey;
       const typing = isTypingTarget(e.target);
 
-      // File shortcuts work everywhere.
+      // File shortcuts work everywhere; quit stays available after the Linux native menubar is hidden.
+      if (s.platform.kind === 'electron' && mod && !e.shiftKey && e.key.toLowerCase() === 'q') { e.preventDefault(); window.icDesktop?.closeWindow(); return; }
       if (mod && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); return; }
       if (mod && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); void saveAs(); return; }
       if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); void open(); return; }
@@ -47,14 +51,15 @@ export function useKeyboard() {
         return;
       }
       if (e.key.toLowerCase() === 'i' && !e.altKey) {
-        void pickImageFiles().then(async (files) => {
+        void (async () => {
+          const files = s.platform.kind === 'electron' ? (await pickImages()) ?? [] : await pickImageFiles();
           if (!files.length) return;
           const c = viewportApi.centerWorld();
           const objs = [];
           let x = c.x - 200;
           for (const f of files) { const o = await imageFromBlob(f, { x, y: c.y - 150 }, f.name); objs.push(o); x += o.w + 24; }
           useStore.getState().addObjects(objs, true);
-        });
+        })();
         return;
       }
       if (e.key === '=' || e.key === '+') { viewportApi.zoomBy(1.2); return; }
@@ -78,5 +83,5 @@ export function useKeyboard() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [newProject, open, save, saveAs]);
+  }, [newProject, open, save, saveAs, pickImages]);
 }

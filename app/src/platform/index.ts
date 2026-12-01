@@ -23,6 +23,19 @@ export interface OpenResult {
   cancelled: boolean;
 }
 
+export interface DirectoryEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size: number;
+  modifiedAt: number;
+}
+
+export interface SpecialFolder {
+  label: string;
+  path: string;
+}
+
 export interface Platform {
   readonly kind: 'electron' | 'browser';
   /** Save to a known location (atomic write on desktop). */
@@ -84,6 +97,14 @@ export interface DesktopBridge {
   saveDone?(ok: boolean): void;
   /** Answer the shell's close confirmation. */
   closeDecision?(decision: 'save' | 'discard' | 'cancel'): void;
+  /** Close the Electron window through its guarded close path. */
+  closeWindow(): void;
+  /** List folders/files for the app-themed desktop file picker. */
+  listDirectory(path: string, relativeTo?: string): Promise<{ path: string; parentPath: string | null; entries: DirectoryEntry[] }>;
+  getSpecialFolders(): Promise<SpecialFolder[]>;
+  createDirectory(parentPath: string, name: string): Promise<void>;
+  readImageFile(path: string): Promise<{ name: string; mime: string; dataUrl: string }>;
+  writeDataUrl(path: string, dataUrl: string): Promise<void>;
 }
 
 declare global {
