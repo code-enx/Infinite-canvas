@@ -61,6 +61,12 @@
         "name": "Infinite Canvas project",
         "mimeType": "application/x-infinite-canvas"
       }
-    ]
+    ],
+    "deb": {
+      "compression": "gz"
+    },
+    "rpm": {
+      "compression": "gz"
+    }
   }
 }
