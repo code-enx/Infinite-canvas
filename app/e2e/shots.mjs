@@ -3,7 +3,7 @@
 import { chromium } from 'playwright';
 import { mkdirSync, readFileSync } from 'node:fs';
 const PHOTO = 'data:image/jpeg;base64,' + readFileSync(new globalThis.URL('./demo-photo.jpg', import.meta.url)).toString('base64');
-const URL = process.argv[2] || 'http://localhost:5173';
+const URL = (process.argv[2] || 'http://localhost:5173') + '?nohome';
 const OUT = process.argv[3] || '../site/shots';
 mkdirSync(OUT, { recursive: true });
 
@@ -56,22 +56,29 @@ await page.evaluate(async (PHOTO) => {
   const assetId = 'demo-' + id();
   s.addAsset({ id: assetId, mime: 'image/jpeg', data: img, name: 'ploumanach.jpg', bytes: img.length });
 
+  const mara = box(60, 205, 190, 142, 'Mara Lindqvist\n\nNew keeper, 34. Took the post to disappear. Keeps the old log books but never writes in them.', '#fde68a', { fontSize: 13 });
+  const tomas = box(265, 205, 190, 142, 'Tomas\n\nSupply-boat captain, comes every Thursday. Knows what happened to the last keeper and won\'t say.', '#bfdbfe', { fontSize: 13 });
+  const light = box(470, 205, 190, 142, 'The light itself\n\nFails every 19th night. Nobody on the mainland has noticed. Mara starts counting.', '#fecaca', { fontSize: 13 });
+  const question = box(370, 590, 310, 96, 'Open question\n\nWho relit the lamp on the 19th night in chapter 7 if Mara was asleep?', '#ddd6fe', { fontSize: 13 });
+  const connector = (a, b, extra = {}) => ({ ...base(0, 0, 1, 1), type: 'connector', from: { objectId: a.id, x: a.x, y: a.y }, to: { objectId: b.id, x: b.x, y: b.y }, style: 'orthogonal', stroke: '#64748b', strokeWidth: 2, arrowStart: false, arrowEnd: true, label: '', points: [], ...extra });
+
   s.addObjects([
     note(60, 40, 680, 60, 'The Lighthouse Keeper — novel plan', { fontSize: 32, fontFamily: 'Serif' }),
     note(60, 100, 620, 30, 'Draft 2 · structure, characters and open questions', { fontSize: 15, textColor: '#6b7280' }),
 
     { ...base(40, 160, 640, 324), type: 'shape', kind: 'rect', fill: 'transparent', stroke: '#94a3b8', strokeWidth: 1.5 },
     note(60, 172, 200, 24, 'ACT ONE — The arrival', { fontSize: 13, textColor: '#6b7280' }),
-    box(60, 205, 190, 142, 'Mara Lindqvist\n\nNew keeper, 34. Took the post to disappear. Keeps the old log books but never writes in them.', '#fde68a', { fontSize: 13 }),
-    box(265, 205, 190, 142, 'Tomas\n\nSupply-boat captain, comes every Thursday. Knows what happened to the last keeper and won\'t say.', '#bfdbfe', { fontSize: 13 }),
-    box(470, 205, 190, 142, 'The light itself\n\nFails every 19th night. Nobody on the mainland has noticed. Mara starts counting.', '#fecaca', { fontSize: 13 }),
+    mara, tomas, light,
     note(60, 362, 600, 100, 'Chapter 1 opens on the crossing — grey water, the island only a smudge. Mara counts the gulls to keep from thinking. By the time they land she has decided she will not ask about the previous keeper, which is of course the first thing she does.', { fontSize: 14, fontFamily: 'Serif' }),
 
     { ...base(40, 490, 300, 44), type: 'checklist', title: 'Draft 2 — this week', fontSize: 14, fontFamily: 'Inter', textColor: '#1f2430', frame: 'box', color: '#ffffff', showProgress: true,
       items: [item('Rewrite the crossing scene', true), item('Cut the flashback in ch. 3', true), item('Tomas: give him one lie per visit', false), item('Thursday 1 — the lamp oil', false, 1), item('Thursday 2 — the letter', false, 1), item('Map the 19-night cycle against the chapters', false)] },
 
     { ...base(370, 490, 310, 84), type: 'link', url: 'https://en.wikipedia.org/wiki/Fresnel_lens', title: 'How Fresnel lenses work', description: 'Reference for the lantern-room chapters' },
-    box(370, 590, 310, 96, 'Open question\n\nWho relit the lamp on the 19th night in chapter 7 if Mara was asleep?', '#ddd6fe', { fontSize: 13 }),
+    question,
+    // Connectors: magnetic ends, routed around whatever sits between them.
+    connector(mara, tomas, { style: 'straight' }),
+    connector(question, light, { stroke: '#8b5cf6', label: 'ch. 7' }),
 
     { ...base(730, 560, 300, 188), type: 'image', assetId, src: null, naturalW: 960, naturalH: 600, opacity: 1, borderWidth: 0, caption: 'Ploumanac’h at dusk — mood reference' },
     note(730, 40, 300, 24, 'SKETCHES', { fontSize: 13, textColor: '#6b7280' }),

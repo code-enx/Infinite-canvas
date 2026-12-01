@@ -4,7 +4,7 @@ import { isTypingTarget, viewportApi } from '../canvas/Canvas';
 import { useFileActions } from './useFileActions';
 import { imageFromBlob, pickImageFiles } from '../canvas/importers';
 
-const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', t: 'text', n: 'note', c: 'checklist', l: 'link', r: 'rect', o: 'ellipse', p: 'pen', e: 'eraser' };
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', t: 'text', n: 'note', c: 'checklist', l: 'link', r: 'rect', o: 'ellipse', p: 'pen', e: 'eraser', k: 'connector' };
 
 export function useKeyboard() {
   const { newProject, open, save, saveAs } = useFileActions();

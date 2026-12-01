@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CLIPBOARD_MARKER, useStore, type Tool } from '../store/useStore';
-import type { BoardObject, ObjectId } from '../model/types';
+import type { BoardObject, ConnectorObject, ObjectId } from '../model/types';
 import {
   cameraToFit,
   expandBox,
@@ -14,7 +14,8 @@ import {
   type Box,
   type Point,
 } from '../model/geometry';
-import { createChecklist, createLink, createNote, createShape, createStroke, translateObject } from '../model/document';
+import { createChecklist, createConnector, createLink, createNote, createShape, createStroke, translateObject } from '../model/document';
+import { SNAP_PX, polylineHit, routeConnector, snapTarget } from '../model/routing';
 import { importDataTransfer, type ImportResult } from './importers';
 import { GridLayer } from './GridLayer';
 import { ObjectView } from './ObjectView';
@@ -32,6 +33,10 @@ type Gesture =
   | { kind: 'draw'; pointerId: number; points: [number, number, number][]; pressureSource: 'pen' | 'simulated' }
   | { kind: 'create'; pointerId: number; shape: 'rect' | 'ellipse'; start: Point; current: Point }
   | { kind: 'erase'; pointerId: number; committed: boolean }
+  /** Connector tool: drag from an object (or a free point) to another. */
+  | { kind: 'connect'; pointerId: number; fromId: ObjectId | null; start: Point; current: Point; targetId: ObjectId | null }
+  /** Select tool: dragging one end of an existing connector to re-attach / free it. */
+  | { kind: 'connector-end'; pointerId: number; id: ObjectId; end: 'from' | 'to'; current: Point; targetId: ObjectId | null; committed: boolean }
   | { kind: 'pinch' };
 
 export const penStats = new PenStats();
@@ -59,6 +64,8 @@ export function Canvas() {
   const [liveStroke, setLiveStroke] = useState<{ points: [number, number, number][]; pressureSource: 'pen' | 'simulated' } | null>(null);
   const [marquee, setMarquee] = useState<Box | null>(null);
   const [creating, setCreating] = useState<Box | null>(null);
+  /** Live connector preview while dragging with the connector tool. */
+  const [connecting, setConnecting] = useState<{ points: [number, number][]; targetId: ObjectId | null; fromId: ObjectId | null } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [, bump] = useState(0);
@@ -254,11 +261,28 @@ export function Canvas() {
       return;
     }
 
+    if (t === 'connector') {
+      capture();
+      const from = snapTarget(world, s.board().objects, SNAP_PX / s.board().camera.zoom);
+      gestureRef.current = { kind: 'connect', pointerId: e.pointerId, fromId: from?.id ?? null, start: world, current: world, targetId: null };
+      setConnecting({ points: [[world.x, world.y], [world.x, world.y]], targetId: from?.id ?? null, fromId: from?.id ?? null });
+      s.setEditing(null);
+      if (s.selection.length) s.setSelection([]);
+      e.preventDefault();
+      return;
+    }
+
     // ---- select tool
     const handleEl = (e.target as HTMLElement).closest?.('[data-handle]') as HTMLElement | null;
     if (handleEl && s.selection.length === 1) {
       const o = s.board().objects.find((x) => x.id === s.selection[0]);
-      if (o && !o.locked) {
+      if (o && o.type === 'connector' && !o.locked && (handleEl.dataset.handle === 'from' || handleEl.dataset.handle === 'to')) {
+        capture();
+        gestureRef.current = { kind: 'connector-end', pointerId: e.pointerId, id: o.id, end: handleEl.dataset.handle, current: world, targetId: null, committed: false };
+        e.preventDefault();
+        return;
+      }
+      if (o && !o.locked && o.type !== 'connector') {
         capture();
         gestureRef.current = { kind: 'resize', pointerId: e.pointerId, handle: handleEl.dataset.handle as Handle, id: o.id, orig: { x: o.x, y: o.y, w: o.w, h: o.h }, start: world, committed: false };
         e.preventDefault();
@@ -413,7 +437,45 @@ export function Canvas() {
         for (const ev of samplesFromEvent(e.nativeEvent)) eraseAt(toWorld(ev.clientX, ev.clientY));
         return;
       }
+      case 'connect': {
+        const w = toWorld(e.clientX, e.clientY);
+        const objs = s.board().objects;
+        const target = snapTarget(w, objs, SNAP_PX / s.board().camera.zoom, g.fromId);
+        g.current = w;
+        g.targetId = target?.id ?? null;
+        setConnecting({ points: previewRoute(objs, g.fromId, g.start, target?.id ?? null, w), targetId: g.targetId, fromId: g.fromId });
+        return;
+      }
+      case 'connector-end': {
+        const w = toWorld(e.clientX, e.clientY);
+        const c = s.board().objects.find((o) => o.id === g.id) as ConnectorObject | undefined;
+        if (!c) return;
+        if (!g.committed) {
+          g.committed = true;
+          s.commit();
+        }
+        const otherId = g.end === 'from' ? c.to.objectId : c.from.objectId;
+        const target = snapTarget(w, s.board().objects, SNAP_PX / s.board().camera.zoom, otherId);
+        g.targetId = target?.id ?? null;
+        g.current = w;
+        s.updateObjects({ [c.id]: { [g.end]: { objectId: target?.id ?? null, x: w.x, y: w.y } } as Partial<ConnectorObject> });
+        return;
+      }
     }
+  };
+
+  /** Preview polyline for the connector being dragged (same router as the real thing). */
+  const previewRoute = (objs: BoardObject[], fromId: ObjectId | null, start: Point, toId: ObjectId | null, cur: Point): [number, number][] => {
+    const byId = new Map(objs.map((o) => [o.id, o]));
+    const fo = fromId ? byId.get(fromId) : undefined;
+    const to = toId ? byId.get(toId) : undefined;
+    const obstacles = objs.filter((o) => o.type !== 'connector' && o.type !== 'stroke' && o.id !== fromId && o.id !== toId);
+    return routeConnector(
+      { box: fo ? { x: fo.x, y: fo.y, w: fo.w, h: fo.h } : null, point: start },
+      { box: to ? { x: to.x, y: to.y, w: to.w, h: to.h } : null, point: cur },
+      useStore.getState().connectorStyle,
+      obstacles,
+    );
   };
 
   // --- pointer up / cancel ---------------------------------------------------
@@ -469,6 +531,26 @@ export function Canvas() {
         s.setTool('select');
         break;
       }
+      case 'connect': {
+        setConnecting(null);
+        const objs = s.board().objects;
+        const len = Math.hypot(g.current.x - g.start.x, g.current.y - g.start.y) * s.board().camera.zoom;
+        // A plain click (no drag) with the tool does nothing — it is not a mistake worth an object.
+        if (len < 6 && !(g.fromId && g.targetId)) break;
+        if (g.fromId && g.fromId === g.targetId) break;
+        const pref = { style: s.connectorStyle, stroke: s.connectorColor, arrowEnd: s.connectorArrow };
+        const c = createConnector({ objectId: g.fromId, x: g.start.x, y: g.start.y }, { objectId: g.targetId, x: g.current.x, y: g.current.y }, pref);
+        void objs;
+        s.addObjects([c], true);
+        if (!e.shiftKey) s.setTool('select'); // hold Shift to keep connecting
+        break;
+      }
+      case 'connector-end': {
+        const c = s.board().objects.find((o) => o.id === g.id) as ConnectorObject | undefined;
+        // Dropping both ends on the same object makes no sense: snap the moved end free instead.
+        if (c && c.from.objectId && c.from.objectId === c.to.objectId) s.updateObjects({ [c.id]: { [g.end]: { ...c[g.end], objectId: null } } as Partial<ConnectorObject> });
+        break;
+      }
       case 'move':
       case 'resize':
       case 'erase':
@@ -481,9 +563,10 @@ export function Canvas() {
     const s = useStore.getState();
     const radius = Math.max(6, s.pen.size) / s.board().camera.zoom;
     // Milestone 1: the eraser removes whole strokes. Partial (segment) erasing arrives in Milestone 4.
+    // The eraser removes whole strokes — and connectors, which are the other "line" object.
     const victims = s
       .board()
-      .objects.filter((o): o is Extract<BoardObject, { type: 'stroke' }> => o.type === 'stroke' && !o.locked && strokeHit(o, world, radius))
+      .objects.filter((o) => !o.locked && ((o.type === 'stroke' && strokeHit(o, world, radius)) || (o.type === 'connector' && polylineHit(o.points, world, radius + 4))))
       .map((o) => o.id);
     if (!victims.length) return;
     const g = gestureRef.current;
@@ -538,6 +621,18 @@ export function Canvas() {
         extra.push(
           { label: allDone ? 'Uncheck all' : 'Check all', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { items: hit.items.map((i) => ({ ...i, done: !allDone })) } }); } },
           { label: 'Remove completed items', disabled: !hit.items.some((i) => i.done) || hit.items.every((i) => i.done), onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { items: hit.items.filter((i) => !i.done) } }); } },
+          { separator: true },
+        );
+      }
+      if (hit.type === 'connector') {
+        const flip = () => { s.commit(); s.updateObjects({ [hit.id]: { from: hit.to, to: hit.from } }); };
+        extra.push(
+          { label: hit.style === 'orthogonal' ? 'Make straight' : 'Route around objects', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { style: hit.style === 'orthogonal' ? 'straight' : 'orthogonal' } }); } },
+          { label: 'Reverse direction', onSelect: flip },
+          { label: hit.label ? 'Edit label…' : 'Add label…', onSelect: () => { const v = window.prompt('Connector label', hit.label); if (v !== null) { s.commit(); s.updateObjects({ [hit.id]: { label: v.trim() } }); } } },
+          { label: 'Detach both ends', disabled: !hit.from.objectId && !hit.to.objectId, onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { from: { ...hit.from, objectId: null }, to: { ...hit.to, objectId: null } } }); } },
+          { separator: true },
+          { label: 'Remove connector', shortcut: 'Del', danger: true, onSelect: () => s.deleteObjects([hit.id]) },
           { separator: true },
         );
       }
@@ -674,13 +769,15 @@ export function Canvas() {
   const selSet = useMemo(() => new Set(selection), [selection]);
   const selectionBox = useMemo(() => unionBoxes(objects.filter((o) => selSet.has(o.id)).map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h }))), [objects, selSet]);
   const single = selection.length === 1 ? objects.find((o) => o.id === selection[0]) : undefined;
+  const g0 = gestureRef.current;
+  const snapId = connecting ? connecting.targetId ?? connecting.fromId : g0?.kind === 'connector-end' ? g0.targetId : null;
 
   const cursor = (() => {
     const g = gestureRef.current;
     if (g?.kind === 'pan' || spaceRef.current || tool === 'hand') return g?.kind === 'pan' ? 'grabbing' : 'grab';
     if (tool === 'pen') return 'crosshair';
     if (tool === 'eraser') return 'cell';
-    if (tool === 'rect' || tool === 'ellipse' || tool === 'note') return 'crosshair';
+    if (tool === 'rect' || tool === 'ellipse' || tool === 'note' || tool === 'connector') return 'crosshair';
     return 'default';
   })();
 
@@ -712,8 +809,15 @@ export function Canvas() {
 
       <div className="world" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})` }}>
         {visible.map((o) => (
-          <ObjectView key={o.id} object={o} selected={selSet.has(o.id)} editing={editingId === o.id} zoom={camera.zoom} />
+          <ObjectView key={o.id} object={o} selected={selSet.has(o.id)} editing={editingId === o.id} zoom={camera.zoom} snapTarget={o.id === snapId} />
         ))}
+
+        {connecting && connecting.points.length >= 2 && (
+          <svg className="live-stroke connector-preview" style={{ overflow: 'visible' }}>
+            <path d={connecting.points.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={2 / camera.zoom} strokeDasharray={connecting.targetId ? undefined : `${6 / camera.zoom} ${5 / camera.zoom}`} strokeLinejoin="round" strokeLinecap="round" />
+            <circle cx={connecting.points[connecting.points.length - 1][0]} cy={connecting.points[connecting.points.length - 1][1]} r={(connecting.targetId ? 5 : 4) / camera.zoom} fill={connecting.targetId ? 'var(--accent)' : 'var(--panel)'} stroke="var(--accent)" strokeWidth={1.5 / camera.zoom} />
+          </svg>
+        )}
 
         {liveStroke && liveStroke.points.length > 0 && (
           <svg className="live-stroke" style={{ overflow: 'visible' }}>
@@ -729,7 +833,7 @@ export function Canvas() {
 
         {marquee && <div className="marquee" style={{ transform: `translate(${marquee.x}px, ${marquee.y}px)`, width: marquee.w, height: marquee.h, borderWidth: 1 / camera.zoom }} />}
 
-        {selectionBox && !editingId && (
+        {selectionBox && !editingId && single?.type !== 'connector' && (
           <div className="selection-box" style={{ transform: `translate(${selectionBox.x}px, ${selectionBox.y}px)`, width: selectionBox.w, height: selectionBox.h, borderWidth: 1.5 / camera.zoom }}>
             {single && single.type !== 'stroke' && !single.locked &&
               ((single.type === 'checklist' ? ['e', 'w'] : ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) as Handle[]).map((h) => (

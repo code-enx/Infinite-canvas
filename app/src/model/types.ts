@@ -20,7 +20,7 @@
  *      v1 files load unchanged (all new fields have defaults).
  *  2 (additive) — checklist objects. Older builds ignore unknown object types on load.
  */
-export const FORMAT_VERSION = 2 as const;
+export const FORMAT_VERSION = 3 as const;
 
 export type ObjectId = string;
 export type BoardId = string;
@@ -127,7 +127,34 @@ export interface StrokeObject extends ObjectBase {
   pressureSource: 'pen' | 'simulated';
 }
 
-export type BoardObject = NoteObject | ShapeObject | StrokeObject | ImageObject | LinkObject | ChecklistObject;
+/** One end of a connector: attached to an object (follows it) or free at a world point. */
+export interface ConnectorEnd {
+  /** Object this end is attached to, or null for a free end. */
+  objectId: ObjectId | null;
+  /** World position. For attached ends this is the last computed anchor (kept so the end stays put if the object is deleted). */
+  x: number;
+  y: number;
+}
+
+/**
+ * Connector line between two things. Ends snap magnetically to objects; the path is routed
+ * automatically (orthogonal, avoiding other objects) and re-routed whenever anything moves.
+ * `points` is the routed polyline (derived; recomputed on load and on every board change).
+ */
+export interface ConnectorObject extends ObjectBase {
+  type: 'connector';
+  from: ConnectorEnd;
+  to: ConnectorEnd;
+  style: 'orthogonal' | 'straight';
+  stroke: string;
+  strokeWidth: number;
+  arrowStart: boolean;
+  arrowEnd: boolean;
+  label: string;
+  points: [number, number][];
+}
+
+export type BoardObject = NoteObject | ShapeObject | StrokeObject | ImageObject | LinkObject | ChecklistObject | ConnectorObject;
 export type ObjectType = BoardObject['type'];
 
 export interface Camera {

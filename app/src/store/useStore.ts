@@ -9,7 +9,7 @@
  */
 import { create } from 'zustand';
 import {
-  cloneObject,
+  cloneObjects,
   createBoard,
   createProject,
   parseProject,
@@ -18,9 +18,21 @@ import {
 } from '../model/document';
 import type { Asset, Board, BoardObject, Camera, ObjectId, Project, ProjectSettings } from '../model/types';
 import { clampZoom } from '../model/geometry';
+import { relinkConnectors } from '../model/routing';
 import { detectPlatform, type Platform } from '../platform';
 
-export type Tool = 'select' | 'hand' | 'text' | 'note' | 'checklist' | 'link' | 'rect' | 'ellipse' | 'pen' | 'eraser';
+export type Tool = 'select' | 'hand' | 'text' | 'note' | 'checklist' | 'link' | 'rect' | 'ellipse' | 'pen' | 'eraser' | 'connector';
+
+/** A project the user opened or saved before (persisted in preferences, newest first). */
+export interface RecentProject {
+  /** Platform location: a file path on the desktop, a file name in the browser. */
+  location: string;
+  name: string;
+  /** ms since epoch */
+  openedAt: number;
+  boards: number;
+}
+export const RECENT_LIMIT = 12;
 export type Theme = 'light' | 'dark';
 
 export interface PenSettings {
@@ -60,6 +72,13 @@ export interface AppState {
   toast: string | null;
   showPenDiagnostics: boolean;
   sidebarOpen: boolean;
+  /** Start screen (new / open / recent projects). Shown at launch and via the Home button. */
+  showHome: boolean;
+  recents: RecentProject[];
+  /** Defaults for new connectors (the sub-toolbar edits these when nothing is selected). */
+  connectorStyle: 'orthogonal' | 'straight';
+  connectorColor: string;
+  connectorArrow: boolean;
 
   // ---- derived helpers
   board(): Board;
@@ -76,6 +95,12 @@ export interface AppState {
   duplicateBoard(id: string): void;
   switchBoard(id: string): void;
   markSaved(location: string): void;
+  setHome(open: boolean): void;
+  setConnectorDefaults(p: Partial<{ connectorStyle: 'orthogonal' | 'straight'; connectorColor: string; connectorArrow: boolean }>): void;
+  /** Replace the recent list (startup) or record a project at a location (open/save). */
+  setRecents(list: RecentProject[]): void;
+  rememberRecent(location: string, p: Project): void;
+  forgetRecent(location: string): void;
 
   // ---- assets
   addAsset(asset: Asset): void;
@@ -124,8 +149,14 @@ function touch(p: Project, boardId: string, mut: (b: Board) => Board): Project {
 export const useStore = create<AppState>()((set, get) => {
   const initial = createProject();
 
+  // Every board mutation goes through here, so connectors are always re-routed against the
+  // objects they attach to / must avoid (cheap: only connectors near a changed box recompute).
   const setObjects = (objects: BoardObject[]) =>
-    set((s) => ({ dirty: true, project: touch(s.project, s.boardId, (b) => ({ ...b, objects })) }));
+    set((s) => {
+      const prev = s.board().objects;
+      const next = relinkConnectors(prev, objects);
+      return { dirty: true, project: touch(s.project, s.boardId, (b) => ({ ...b, objects: next })) };
+    });
 
   return {
     platform: detectPlatform(),
@@ -144,6 +175,11 @@ export const useStore = create<AppState>()((set, get) => {
     toast: null,
     showPenDiagnostics: false,
     sidebarOpen: true,
+    showHome: true,
+    recents: [],
+    connectorStyle: 'orthogonal',
+    connectorColor: '#64748b',
+    connectorArrow: true,
 
     board() {
       const s = get();
@@ -152,14 +188,15 @@ export const useStore = create<AppState>()((set, get) => {
 
     newProject() {
       const p = createProject();
-      set({ project: p, boardId: p.boards[0].id, location: null, dirty: false, selection: [], editingId: null, histories: {} });
+      set({ project: p, boardId: p.boards[0].id, location: null, dirty: false, selection: [], editingId: null, histories: {}, showHome: false });
     },
     loadProjectFromJson(json, location) {
       const p = parseProject(json);
       get().replaceProject(p, location);
     },
     replaceProject(p, location) {
-      set({ project: p, boardId: p.boards[0].id, location, dirty: false, selection: [], editingId: null, histories: {} });
+      set({ project: p, boardId: p.boards[0].id, location, dirty: false, selection: [], editingId: null, histories: {}, showHome: false });
+      if (location) get().rememberRecent(location, p);
     },
     renameProject(name) {
       set((s) => ({ dirty: true, project: { ...s.project, name } }));
@@ -188,7 +225,7 @@ export const useStore = create<AppState>()((set, get) => {
       set((s) => {
         const src = s.project.boards.find((b) => b.id === id);
         if (!src) return {};
-        const copy: Board = { ...createBoard(src.name + ' (copy)'), camera: { ...src.camera }, objects: src.objects.map((o) => cloneObject(o)) };
+        const copy: Board = { ...createBoard(src.name + ' (copy)'), camera: { ...src.camera }, objects: cloneObjects(src.objects) };
         const idx = s.project.boards.findIndex((b) => b.id === id);
         const boards = [...s.project.boards];
         boards.splice(idx + 1, 0, copy);
@@ -200,6 +237,27 @@ export const useStore = create<AppState>()((set, get) => {
     },
     markSaved(location) {
       set({ location, dirty: false, lastSavedAt: Date.now() });
+      get().rememberRecent(location, get().project);
+    },
+    setConnectorDefaults(p) {
+      set(p);
+    },
+    setHome(open) {
+      set({ showHome: open, editingId: null });
+    },
+    setRecents(list) {
+      set({ recents: list });
+    },
+    rememberRecent(location, p) {
+      const entry: RecentProject = { location, name: p.name, openedAt: Date.now(), boards: p.boards.length };
+      const recents = [entry, ...get().recents.filter((r) => r.location !== location)].slice(0, RECENT_LIMIT);
+      set({ recents });
+      void get().platform.setPref('recentProjects', recents);
+    },
+    forgetRecent(location) {
+      const recents = get().recents.filter((r) => r.location !== location);
+      set({ recents });
+      void get().platform.setPref('recentProjects', recents);
     },
 
     addAsset(asset) {
@@ -245,7 +303,7 @@ export const useStore = create<AppState>()((set, get) => {
     duplicateSelection() {
       const s = get();
       const sel = new Set(s.selection);
-      const copies = s.board().objects.filter((o) => sel.has(o.id)).map((o) => cloneObject(o, 24, 24));
+      const copies = cloneObjects(s.board().objects.filter((o) => sel.has(o.id)), 24, 24);
       if (copies.length) s.addObjects(copies, true);
     },
     copySelection() {
@@ -262,7 +320,7 @@ export const useStore = create<AppState>()((set, get) => {
     pasteClipboard() {
       const s = get();
       if (!s.clipboard.length) return;
-      s.addObjects(s.clipboard.map((o) => cloneObject(o, 32, 32)), true);
+      s.addObjects(cloneObjects(s.clipboard, 32, 32), true);
     },
     nudgeSelection(dx, dy) {
       const s = get();

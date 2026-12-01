@@ -126,7 +126,7 @@ function createWindow() {
       app.quit();
       return;
     }
-    win.loadFile(builtIndex);
+    win.loadFile(builtIndex, process.env.IC_SMOKE_TYPE ? { query: { nohome: '1' } } : undefined);
   }
 
   // Headless verification hook (CI / e2e): IC_SCREENSHOT=/path.png captures the window after
@@ -142,6 +142,13 @@ function createWindow() {
           await new Promise((r) => setTimeout(r, 300));
           for (const ch of process.env.IC_SMOKE_TYPE) win.webContents.sendInputEvent({ type: 'char', keyCode: ch });
           await new Promise((r) => setTimeout(r, 2500));
+        }
+        if (process.env.IC_SMOKE_EVAL) {
+          // Run a snippet in the page (e.g. click a recent project) and give it time to settle.
+          const out = await win.webContents.executeJavaScript(process.env.IC_SMOKE_EVAL).catch((e) => `error: ${e}`);
+          await new Promise((r) => setTimeout(r, 1500));
+          console.log('[test] eval →', JSON.stringify(out));
+          console.log('[test] state →', await win.webContents.executeJavaScript('(() => { try { const s = window.__icStore.getState(); return JSON.stringify({ name: s.project.name, location: s.location, objects: s.board().objects.length, home: s.showHome, recents: s.recents.map((r) => r.location) }); } catch (e) { return "no store hook (production build): " + document.title + " / " + (document.querySelector(".home") ? "home" : "board"); } })()').catch((e) => `error: ${e}`));
         }
         const img = await win.webContents.capturePage();
         await fs.writeFile(process.env.IC_SCREENSHOT, img.toPNG());
@@ -256,6 +263,15 @@ ipcMain.handle('fs:openFile', async (e) => {
   return { path: p, contents: await fs.readFile(p, 'utf8') };
 });
 
+ipcMain.handle('fs:readFile', async (_e, filePath) => {
+  // Recent projects: only project files, and only if they still exist.
+  if (typeof filePath !== 'string' || !/\.json$/i.test(filePath)) return null;
+  try {
+    return await fs.readFile(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+});
 ipcMain.handle('autosave:write', async (_e, contents) => atomicWrite(autosavePath(), contents));
 ipcMain.handle('autosave:read', async () => {
   try {

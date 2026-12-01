@@ -19,6 +19,7 @@ export function TopBar() {
   const toggleDiag = useStore((s) => s.togglePenDiagnostics);
   const showDiag = useStore((s) => s.showPenDiagnostics);
   const toggleSidebar = useStore((s) => s.toggleSidebar);
+  const setHome = useStore((s) => s.setHome);
   const platform = useStore((s) => s.platform);
   const { newProject, open, save, saveAs } = useFileActions();
 
@@ -29,6 +30,7 @@ export function TopBar() {
   return (
     <header className="topbar">
       <button className="icon-btn" onClick={toggleSidebar} title="Toggle boards panel (Ctrl+B)"><Icon name="menu" /></button>
+      <button className="icon-btn" onClick={() => setHome(true)} title="Start screen — recent projects"><Icon name="home" /></button>
       <div className="group">
         <button className="small-btn" onClick={newProject} title="New project (Ctrl+N)">New</button>
         <button className="small-btn" onClick={open} title="Open project… (Ctrl+O)">Open</button>

@@ -31,6 +31,11 @@ export interface Platform {
   saveAs(json: string, suggestedName: string): Promise<SaveResult>;
   /** Ask the user which project file to open. */
   open(): Promise<OpenResult>;
+  /**
+   * Read a project from a location obtained earlier (recent-projects list). Resolves null when it
+   * no longer exists or cannot be accessed; the caller then offers to forget the entry.
+   */
+  readLocation(location: string): Promise<string | null>;
   /** Fast local autosave for crash recovery (not the user's file). */
   writeAutosave(project: Project): Promise<void>;
   readAutosave(): Promise<Project | null>;
@@ -71,6 +76,8 @@ export interface DesktopBridge {
   openExternal(url: string): Promise<void>;
   fetchImage(url: string): Promise<{ dataUrl: string; mime: string } | null>;
   exportDataUrl(dataUrl: string, suggestedName: string): Promise<void>;
+  /** Read a file by path (recent projects). Null when missing. */
+  readFile?(path: string): Promise<string | null>;
   /** Tell the shell whether there are unsaved changes (drives the native close dialog). */
   setDirty?(dirty: boolean): void;
   /** Answer the shell's save-before-close request. */
@@ -177,6 +184,7 @@ export class BrowserPlatform implements Platform {
         await w.write(json);
         await w.close();
         this.handles.set(handle.name, handle);
+        void idbSet('handle:' + handle.name, handle).catch(() => {});
         return { location: handle.name, cancelled: false };
       } catch (e) {
         if ((e as DOMException).name === 'AbortError') return { location: '', cancelled: true };
@@ -199,6 +207,7 @@ export class BrowserPlatform implements Platform {
         });
         const file = await handle.getFile();
         this.handles.set(handle.name, handle);
+        void idbSet('handle:' + handle.name, handle).catch(() => {});
         return { json: await file.text(), location: handle.name, cancelled: false };
       } catch (e) {
         if ((e as DOMException).name === 'AbortError') return { json: '', location: '', cancelled: true };
@@ -218,6 +227,26 @@ export class BrowserPlatform implements Platform {
       input.addEventListener('cancel', () => resolve({ json: '', location: '', cancelled: true }));
       input.click();
     });
+  }
+
+  /** Recent projects in the browser: file handles survive reloads in IndexedDB; the browser may ask for permission again. */
+  async readLocation(location: string): Promise<string | null> {
+    let handle = this.handles.get(location);
+    if (!handle) {
+      try { handle = await idbGet<FileSystemFileHandle>('handle:' + location); } catch { handle = undefined; }
+    }
+    if (!handle) return null;
+    try {
+      const h = handle as FileSystemFileHandle & { queryPermission?: (o: unknown) => Promise<string>; requestPermission?: (o: unknown) => Promise<string> };
+      if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+        if (!h.requestPermission || (await h.requestPermission({ mode: 'readwrite' })) !== 'granted') return null;
+      }
+      const file = await handle.getFile();
+      this.handles.set(location, handle);
+      return await file.text();
+    } catch {
+      return null;
+    }
   }
 
   async writeAutosave(project: Project): Promise<void> {
@@ -243,7 +272,11 @@ export class BrowserPlatform implements Platform {
   }
 
   async setPref<T>(key: string, value: T): Promise<void> {
-    localStorage.setItem('pref:' + key, JSON.stringify(value));
+    try {
+      localStorage.setItem('pref:' + key, JSON.stringify(value));
+    } catch {
+      /* private mode / quota / non-browser test environment */
+    }
   }
 
   async openExternal(url: string): Promise<void> {
@@ -320,6 +353,10 @@ export class ElectronPlatform implements Platform {
   async open(): Promise<OpenResult> {
     const r = await this.bridge.openFile();
     return r ? { json: r.contents, location: r.path, cancelled: false } : { json: '', location: '', cancelled: true };
+  }
+  async readLocation(location: string): Promise<string | null> {
+    if (!this.bridge.readFile) return null;
+    return this.bridge.readFile(location);
   }
   writeAutosave(project: Project) {
     return this.bridge.writeAutosave(JSON.stringify(project));

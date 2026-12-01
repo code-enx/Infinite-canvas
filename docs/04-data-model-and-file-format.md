@@ -84,13 +84,34 @@ does not know the type drops the object on load (loader rule 3) rather than fail
 fields are repaired on load (missing `id`s regenerated, non-boolean `done` → false, empty list → one
 blank row). Row height is derived from the content, so `h` is advisory and recomputed after load.
 
+## Format version 3 (0.2.0): connectors
+
+`formatVersion` is now 3. v2 files load unchanged (the bump exists so a 0.1 build refuses a file it
+cannot fully show instead of silently dropping the connectors). One object type was added:
+
+```jsonc
+{ "id": "…", "type": "connector", "x": 0, "y": 0, "w": 0, "h": 0, "rotation": 0, "locked": false,
+  "from": { "objectId": "abc" | null, "x": 280, "y": 250 },   // attached end: objectId set, x/y = last anchor
+  "to":   { "objectId": null, "x": 900, "y": 420 },           // free end: x/y is the point itself
+  "style": "orthogonal" | "straight",
+  "stroke": "#64748b", "strokeWidth": 2, "arrowStart": false, "arrowEnd": true, "label": "",
+  "points": [[280, 250], [402, 250], [402, 420], [900, 420]] } // cached route (world px)
+```
+
+Rules: `points`, `x/y/w/h` and the end coordinates are **derived** — the loader re-routes every
+connector after sanitising (`relinkConnectors`), so hand-edited or stale geometry is harmless. A
+connector whose target object no longer exists becomes free at the last anchor position. Routing
+(`app/src/model/routing.ts`) leaves/enters attached objects perpendicular to the facing side, keeps
+`ROUTE_MARGIN` (18 px) clearance from other notes/shapes/images/links/checklists (never pen strokes
+or other connectors), and uses a sparse-grid A* with a turn penalty; if an obstacle crowds an end so
+the margin cannot be kept, the line still goes around its body rather than through it.
+
 ### Planned object types (schema sketch — added with their milestones)
 
 | type | milestone | key fields |
 |---|---|---|
 | `text` (rich) | M3 | `doc` (ProseMirror JSON), `style` (font, size, align, lineHeight), `kind: 'note' \| 'manuscript'` |
 | `image` | M2/M5 | `asset`, `naturalW/H`, `crop {x,y,w,h}`, `opacity`, `border`, `caption` |
-| `connector` | M2 | `from {objectId, anchor}`, `to {…}`, `style: straight\|curved\|elbow`, `arrows`, `label`, `dash` |
 | `group` | M3 | `children: id[]` |
 | `checklist` (extend) | M3 | adds `due`, `priority` per item; `indent` already stored (0–3) |
 | `link` | M5 | `url`, `title`, `description`, `icon asset`, `thumbnail asset` |

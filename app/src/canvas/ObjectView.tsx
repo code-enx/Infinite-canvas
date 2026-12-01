@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { FONT_FAMILIES, type BoardObject, type ImageObject, type LinkObject, type NoteObject, type ShapeObject, type StrokeObject } from '../model/types';
+import { FONT_FAMILIES, type BoardObject, type ConnectorObject, type ImageObject, type LinkObject, type NoteObject, type ShapeObject, type StrokeObject } from '../model/types';
+import { pointAlong } from '../model/routing';
 import { cachedStrokePath } from './strokes';
 import { useStore } from '../store/useStore';
 import { hostOf, normalizeUrl } from '../model/document';
@@ -19,6 +20,8 @@ interface Props {
   selected: boolean;
   editing: boolean;
   zoom: number;
+  /** Highlighted as the magnetic target while a connector is being dragged. */
+  snapTarget?: boolean;
 }
 
 export function fontStack(name: string): string {
@@ -30,13 +33,13 @@ export function fontStack(name: string): string {
  * the transformed world container, so z-order is simply DOM order. Memoised:
  * only re-renders when its own object, selection or editing state changes.
  */
-export const ObjectView = memo(function ObjectView({ object, selected, editing, zoom }: Props) {
+export const ObjectView = memo(function ObjectView({ object, selected, editing, zoom, snapTarget }: Props) {
   const style: React.CSSProperties = {
     transform: `translate(${object.x}px, ${object.y}px) rotate(${object.rotation}rad)`,
     width: object.w,
     height: object.h,
   };
-  const cls = `obj obj-${object.type}${selected ? ' is-selected' : ''}${object.locked ? ' is-locked' : ''}${editing ? ' is-editing' : ''}`;
+  const cls = `obj obj-${object.type}${selected ? ' is-selected' : ''}${object.locked ? ' is-locked' : ''}${editing ? ' is-editing' : ''}${snapTarget ? ' is-snap-target' : ''}`;
   return (
     <div className={cls} style={style} data-oid={object.id} data-locked={object.locked || undefined}>
       {object.type === 'note' && <NoteView o={object} editing={editing} zoom={zoom} />}
@@ -45,6 +48,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, editing, 
       {object.type === 'image' && <ImageView o={object} />}
       {object.type === 'link' && <LinkView o={object} editing={editing} />}
       {object.type === 'checklist' && <ChecklistView o={object} editing={editing} />}
+      {object.type === 'connector' && <ConnectorView o={object} selected={selected} zoom={zoom} />}
     </div>
   );
 });
@@ -116,6 +120,71 @@ function ShapeView({ o }: { o: ShapeObject }) {
         <rect x={sw / 2} y={sw / 2} width={Math.max(0, o.w - sw)} height={Math.max(0, o.h - sw)} rx={4} fill={o.fill} stroke={o.stroke} strokeWidth={sw} />
       ) : (
         <ellipse cx={o.w / 2} cy={o.h / 2} rx={Math.max(0, o.w / 2 - sw / 2)} ry={Math.max(0, o.h / 2 - sw / 2)} fill={o.fill} stroke={o.stroke} strokeWidth={sw} />
+      )}
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+/** Arrowhead as a filled triangle at the end of the last segment (independent of zoom). */
+function arrowHead(points: [number, number][], atStart: boolean, size: number): string {
+  const n = points.length;
+  if (n < 2) return '';
+  const tip = atStart ? points[0] : points[n - 1];
+  const prev = atStart ? points[1] : points[n - 2];
+  const dx = tip[0] - prev[0];
+  const dy = tip[1] - prev[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const bx = tip[0] - ux * size;
+  const by = tip[1] - uy * size;
+  const wx = -uy * size * 0.45;
+  const wy = ux * size * 0.45;
+  return `M${tip[0]},${tip[1]} L${bx + wx},${by + wy} L${bx - wx},${by - wy} Z`;
+}
+
+/**
+ * Connector: an SVG that covers the connector's bounds (pointer events only on the stroke
+ * itself, so the big transparent box never steals clicks from objects underneath).
+ * Endpoint handles use data-handle="from|to" so the canvas can re-attach them by dragging.
+ */
+function ConnectorView({ o, selected, zoom }: { o: ConnectorObject; selected: boolean; zoom: number }) {
+  const pts = o.points;
+  if (pts.length < 2) return null;
+  const head = Math.max(8, o.strokeWidth * 4);
+  // Pull the visible line back under the arrowheads so the tip is crisp.
+  const shrink = (p: [number, number], q: [number, number], by: number): [number, number] => {
+    const dx = q[0] - p[0];
+    const dy = q[1] - p[1];
+    const len = Math.hypot(dx, dy) || 1;
+    return [p[0] + (dx / len) * Math.min(by, len), p[1] + (dy / len) * Math.min(by, len)];
+  };
+  const linePts = pts.map((p) => [...p] as [number, number]);
+  if (o.arrowEnd) linePts[linePts.length - 1] = shrink(pts[pts.length - 1], pts[pts.length - 2], head * 0.6);
+  if (o.arrowStart) linePts[0] = shrink(pts[0], pts[1], head * 0.6);
+  const d = linePts.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).join(' ');
+  const mid = pointAlong(pts, 0.5);
+  const hs = 7 / zoom; // handle radius, constant on screen
+  return (
+    <svg className="connector" width={o.w} height={o.h} viewBox={`${o.x} ${o.y} ${o.w} ${o.h}`} style={{ overflow: 'visible' }}>
+      {/* fat invisible hit area so the thin line is easy to click / right-click / erase */}
+      <path className="connector-hit" d={d} fill="none" stroke="transparent" strokeWidth={Math.max(14 / zoom, o.strokeWidth + 8)} strokeLinejoin="round" strokeLinecap="round" />
+      {selected && <path d={d} fill="none" stroke="var(--accent)" strokeOpacity={0.25} strokeWidth={o.strokeWidth + 6 / zoom} strokeLinejoin="round" strokeLinecap="round" />}
+      <path d={d} fill="none" stroke={o.stroke} strokeWidth={o.strokeWidth} strokeLinejoin="round" strokeLinecap="round" />
+      {o.arrowEnd && <path d={arrowHead(pts, false, head)} fill={o.stroke} />}
+      {o.arrowStart && <path d={arrowHead(pts, true, head)} fill={o.stroke} />}
+      {o.label && (
+        <g className="connector-label" transform={`translate(${mid.x}, ${mid.y})`}>
+          <rect x={-o.label.length * 3.6 - 6} y={-10} width={o.label.length * 7.2 + 12} height={20} rx={5} />
+          <text textAnchor="middle" dominantBaseline="central" fill={o.stroke}>{o.label}</text>
+        </g>
+      )}
+      {selected && (
+        <>
+          <circle className={`connector-handle${o.from.objectId ? ' is-attached' : ''}`} data-handle="from" cx={pts[0][0]} cy={pts[0][1]} r={hs} strokeWidth={2 / zoom} />
+          <circle className={`connector-handle${o.to.objectId ? ' is-attached' : ''}`} data-handle="to" cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r={hs} strokeWidth={2 / zoom} />
+        </>
       )}
     </svg>
   );

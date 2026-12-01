@@ -5,7 +5,7 @@
  */
 import { chromium } from 'playwright';
 
-const URL = process.argv[2] || 'http://localhost:5173';
+const URL = (process.argv[2] || 'http://localhost:5173') + '?nohome';
 const results = [];
 const check = (name, ok, extra = '') => {
   results.push({ name, ok });

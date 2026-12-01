@@ -14,7 +14,8 @@ const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = [
   { id: 'rect', label: 'Rectangle (Shift = square)', key: 'R', icon: 'rect' },
   { id: 'ellipse', label: 'Ellipse (Shift = circle)', key: 'O', icon: 'ellipse' },
   { id: 'pen', label: 'Pen — pressure sensitive with a stylus', key: 'P', icon: 'pen' },
-  { id: 'eraser', label: 'Eraser (removes strokes; stylus eraser end also works)', key: 'E', icon: 'eraser' },
+  { id: 'connector', label: 'Connector — drag from one object to another; it snaps on and routes around things (Shift = keep tool)', key: 'K', icon: 'connector' },
+  { id: 'eraser', label: 'Eraser (removes strokes and connectors; stylus eraser end also works)', key: 'E', icon: 'eraser' },
 ];
 
 const TEXT_COLORS = ['#1f2430', '#6b7280', '#dc2626', '#d97706', '#059669', '#2563eb', '#7c3aed', '#ffffff'];
@@ -35,6 +36,17 @@ export function Toolbar() {
   const shapes = selected.filter((o) => o.type === 'shape');
   const lists = selected.filter((o): o is Extract<typeof o, { type: 'checklist' }> => o.type === 'checklist');
   const images = selected.filter((o): o is Extract<typeof o, { type: 'image' }> => o.type === 'image');
+  const connectors = selected.filter((o): o is Extract<typeof o, { type: 'connector' }> => o.type === 'connector');
+  const connStyle = useStore((s) => s.connectorStyle);
+  const connColor = useStore((s) => s.connectorColor);
+  const connArrow = useStore((s) => s.connectorArrow);
+  const setConnectorDefaults = useStore((s) => s.setConnectorDefaults);
+  const deleteObjects = useStore((s) => s.deleteObjects);
+  const connStyleNow = connectors.length ? (connectors.every((c) => c.style === connectors[0].style) ? connectors[0].style : null) : connStyle;
+  const patchConnectors = (patch: Partial<Extract<(typeof objects)[number], { type: 'connector' }>>) => {
+    commit();
+    updateObjects(Object.fromEntries(connectors.map((c) => [c.id, patch])));
+  };
   const setToast = useStore((s) => s.setToast);
   const addObjects = useStore((s) => s.addObjects);
 
@@ -195,6 +207,58 @@ export function Toolbar() {
             onChange={(e) => updateObjects(Object.fromEntries(images.map((n) => [n.id, { caption: e.target.value }])))}
             onKeyDown={(e) => e.stopPropagation()}
           />
+        </div>
+      )}
+
+      {(connectors.length > 0 || (tool === 'connector' && selected.length === 0)) && (
+        <div className="toolbar sub" aria-label="Connector options">
+          <span className="sub-label">{connectors.length ? (connectors.length === 1 ? 'Connector' : `${connectors.length} connectors`) : 'New connector'}</span>
+          <div className="seg" role="group" aria-label="Routing">
+            <button className={connStyleNow === 'orthogonal' ? 'active' : ''} title="Route around other objects with right-angle bends" onClick={() => (connectors.length ? patchConnectors({ style: 'orthogonal' }) : setConnectorDefaults({ connectorStyle: 'orthogonal' }))}>
+              Routed
+            </button>
+            <button className={connStyleNow === 'straight' ? 'active' : ''} title="Straight line" onClick={() => (connectors.length ? patchConnectors({ style: 'straight' }) : setConnectorDefaults({ connectorStyle: 'straight' }))}>
+              Straight
+            </button>
+          </div>
+          {PEN_COLORS.map((c) => (
+            <button
+              key={c}
+              className={`swatch${(connectors.length ? connectors.every((k) => k.stroke === c) : connColor === c) ? ' active' : ''}`}
+              style={{ background: c }}
+              title="Line colour"
+              onClick={() => (connectors.length ? patchConnectors({ stroke: c }) : setConnectorDefaults({ connectorColor: c }))}
+            />
+          ))}
+          {connectors.length > 0 && (
+            <label className="range" title="Line width">
+              <input type="range" min={1} max={8} step={0.5} value={connectors[0].strokeWidth} onChange={(e) => patchConnectors({ strokeWidth: Number(e.target.value) })} />
+            </label>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={connectors.length ? connectors.every((c) => c.arrowEnd) : connArrow} onChange={(e) => (connectors.length ? patchConnectors({ arrowEnd: e.target.checked }) : setConnectorDefaults({ connectorArrow: e.target.checked }))} />
+            Arrow
+          </label>
+          {connectors.length > 0 && (
+            <label className="check">
+              <input type="checkbox" checked={connectors.every((c) => c.arrowStart)} onChange={(e) => patchConnectors({ arrowStart: e.target.checked })} />
+              Both ends
+            </label>
+          )}
+          {connectors.length === 1 && (
+            <input
+              className="text-input"
+              placeholder="Label"
+              value={connectors[0].label}
+              onChange={(e) => updateObjects({ [connectors[0].id]: { label: e.target.value } })}
+              onFocus={() => commit()}
+            />
+          )}
+          {connectors.length > 0 && (
+            <button className="danger-btn" title="Remove connector (Delete)" onClick={() => deleteObjects(connectors.map((c) => c.id))}>
+              Remove
+            </button>
+          )}
         </div>
       )}
 

@@ -6,7 +6,8 @@ import { Sidebar } from './components/Sidebar';
 import { PenDiagnostics } from './components/PenDiagnostics';
 import { useKeyboard } from './hooks/useKeyboard';
 import { useFileActions } from './hooks/useFileActions';
-import { useStore, type PenSettings, type Theme } from './store/useStore';
+import { useStore, type PenSettings, type RecentProject, type Theme } from './store/useStore';
+import { StartScreen } from './components/StartScreen';
 import { parseProject } from './model/document';
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
@@ -18,9 +19,11 @@ export default function App() {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const showDiag = useStore((s) => s.showPenDiagnostics);
   const toast = useStore((s) => s.toast);
+  const showHome = useStore((s) => s.showHome);
   const [ready, setReady] = useState(false);
   const [closePrompt, setClosePrompt] = useState(false);
   const [recovered, setRecovered] = useState(false);
+  const [homeRestored, setHomeRestored] = useState(false);
 
   // ---- startup: preferences + crash recovery -------------------------------
   useEffect(() => {
@@ -30,7 +33,10 @@ export default function App() {
       useStore.setState({ theme });
       const pen = await s.platform.getPref<Partial<PenSettings>>('pen', {});
       useStore.setState({ pen: { ...s.pen, ...pen } });
+      const recents = await s.platform.getPref<RecentProject[]>('recentProjects', []);
+      if (Array.isArray(recents)) s.setRecents(recents.filter((r) => r && typeof r.location === 'string'));
       const saved = await s.platform.readAutosave();
+      let restored = false;
       if (saved) {
         try {
           // Re-validate through the parser so a corrupt autosave can never crash startup.
@@ -38,11 +44,18 @@ export default function App() {
           const location = await s.platform.getPref<string | null>('lastLocation', null);
           s.replaceProject(p, location);
           useStore.setState({ dirty: true });
-          setRecovered(true);
+          restored = p.boards.some((b) => b.objects.length > 0);
+          setRecovered(restored);
         } catch {
           /* ignore corrupt autosave */
         }
       }
+      // The start screen greets every launch; "Continue" is offered when an autosave came back.
+      // Test hooks (screenshots / smoke) and `?nohome` skip it.
+      const skipHome = /[?&]nohome\b/.test(location.search) || (window as unknown as { __icNoHome?: boolean }).__icNoHome === true;
+      useStore.setState({ showHome: !skipHome });
+      if (!skipHome) setRecovered(false); // the start screen's "Continue" already says so
+      setHomeRestored(restored);
       setReady(true);
     })();
   }, []);
@@ -155,6 +168,7 @@ export default function App() {
               Restored your last autosaved session. <button className="small-btn" onClick={() => setRecovered(false)}>OK</button>
             </div>
           )}
+          {showHome && <StartScreen restored={homeRestored} />}
           {toast && <div className="toast">{toast}</div>}
           {closePrompt && (
             <div className="modal-backdrop" onPointerDown={(e) => { if (e.target === e.currentTarget) decide('cancel'); }}>

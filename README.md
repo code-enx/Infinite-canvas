@@ -26,6 +26,7 @@ Comparison and packaging in [SETUP.md](SETUP.md).
 cd app && npm install && npm run dev        # open http://localhost:5173
 npm test                                    # 42 unit tests
 node e2e/smoke.mjs                          # 51 end-to-end checks (needs the dev server running)
+node e2e/connectors.mjs                     # 35 checks: connectors, magnetic snapping, start screen
 
 cd ../desktop && npm install && npm start   # desktop window with native file dialogs
 ```
@@ -59,6 +60,13 @@ cd ../desktop && npm install && npm start   # desktop window with native file di
 - **Pen with real pressure** from a stylus (`PointerEvent` pressure, tilt, eraser end), coalesced
   high-rate sampling, stabiliser, opacity (highlighter), eraser. A **Pen diagnostics** panel shows
   exactly what your tablet is reporting.
+- **Connectors** (K): drag from one object to another — the ends snap on magnetically, follow the
+  objects when they move, and the line routes around whatever sits in between with right-angle
+  bends (or a straight line). Arrowheads, colour, width, label; drag an end to re-attach or free it;
+  remove with Delete, the eraser, the toolbar button or the context menu. Deleting an object keeps
+  its connectors as free lines. (`app/src/model/routing.ts`)
+- **Start screen**: every launch opens with New / Open / Continue and a list of recent projects
+  that open with one click (Home button in the top bar brings it back).
 - Undo/redo (per board), multiple boards per project (create/rename/duplicate/delete/filter).
 - Save / Save as / Open with a documented, versioned JSON format; autosave every change; crash
   recovery on next launch; unsaved-changes guard; atomic writes with 3 rotating backups (desktop).
@@ -67,7 +75,7 @@ cd ../desktop && npm install && npm start   # desktop window with native file di
 
 | Key | Action | Key | Action |
 |---|---|---|---|
-| V / H / T / N / C / L / R / O / P / E / I | Select / Hand / Text / Box / Checklist / Link / Rect / Ellipse / Pen / Eraser / Image | Ctrl+S / Shift+S / O / N | Save / Save as / Open / New |
+| V / H / T / N / C / L / R / O / P / K / E / I | Select / Hand / Text / Box / Checklist / Link / Rect / Ellipse / Pen / Connector / Eraser / Image | Ctrl+S / Shift+S / O / N | Save / Save as / Open / New |
 | Space+drag, middle-drag | Pan | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
 | Ctrl+wheel, + / − , Ctrl+0 | Zoom, reset | Ctrl+C / V / X / D | Copy / Paste / Cut / Duplicate |
 | Shift+1 / Shift+2 | Fit all / fit selection | Ctrl+] / [ (+Shift) | Forward / back (to front / back) |

@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { currentProjectJson, useStore } from '../store/useStore';
+import { currentProjectJson, useStore, type RecentProject } from '../store/useStore';
 import { ProjectFormatError } from '../model/document';
 
 /** New / Open / Save / Save-as wired to the platform layer, with "never lose work" guards. */
@@ -23,6 +23,26 @@ export function useFileActions() {
     try {
       s.loadProjectFromJson(r.json, r.location);
       s.setToast(`Opened ${r.location.split('/').pop()}`);
+    } catch (e) {
+      const msg = e instanceof ProjectFormatError ? e.message : `Could not open file: ${String(e)}`;
+      window.alert(msg);
+    }
+  }, []);
+
+  /** Open an entry from the start screen's recent list. */
+  const openRecent = useCallback(async (r: RecentProject) => {
+    const s = useStore.getState();
+    if (s.location === r.location && !s.showHome) return;
+    // Read first, ask about unsaved work second: a missing file should never cost a "discard?" prompt.
+    const json = await s.platform.readLocation(r.location);
+    if (json === null) {
+      if (window.confirm(`"${r.name}" could not be opened — the file may have been moved or deleted.\n\nRemove it from the recent list?`)) s.forgetRecent(r.location);
+      return;
+    }
+    if (s.location !== r.location && !confirmDiscard()) return;
+    try {
+      s.loadProjectFromJson(json, r.location);
+      s.setToast(`Opened ${r.name}`);
     } catch (e) {
       const msg = e instanceof ProjectFormatError ? e.message : `Could not open file: ${String(e)}`;
       window.alert(msg);
@@ -54,5 +74,5 @@ export function useFileActions() {
     }
   }, [saveAs]);
 
-  return { newProject, open, save, saveAs };
+  return { newProject, open, openRecent, save, saveAs };
 }

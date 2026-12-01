@@ -9,12 +9,12 @@ fully offline.
 
 ### Option A: the portable desktop app (recommended — a real app window, nothing to install)
 
-`InfiniteCanvas-0.1.0-linux-x64.tar.gz` (103 MB) is the full Electron desktop app as a plain folder:
+`InfiniteCanvas-0.2.0-linux-x64.tar.gz` (103 MB) is the full Electron desktop app as a plain folder:
 no FUSE, no Node.js, no browser, no root.
 
 ```bash
 mkdir -p ~/Applications && cd ~/Applications
-tar -xzf ~/Downloads/InfiniteCanvas-0.1.0-linux-x64.tar.gz
+tar -xzf ~/Downloads/InfiniteCanvas-0.2.0-linux-x64.tar.gz
 ./InfiniteCanvas/start          # opens the app
 ./InfiniteCanvas/install.sh     # adds "Infinite Canvas" with icon to your application menu
 ```
@@ -32,7 +32,7 @@ Runs the same app inside a browser you already have (Chromium-family best; Firef
 Save-as-download). It is a browser window with the chrome hidden, not an independent program.
 
 ```bash
-unzip infinite-canvas-lite-0.1.0.zip && cd infinite-canvas-lite-0.1.0
+unzip infinite-canvas-lite-0.2.0.zip && cd infinite-canvas-lite-0.2.0
 ./infinite-canvas --list        # which browsers were detected
 ./infinite-canvas               # open
 ./install.sh                    # optional menu entry
@@ -67,8 +67,8 @@ unzip infinite-canvas-m1.zip && cd infinite-canvas
 
 ```bash
 cd infinite-canvas/desktop && npm install
-npm run dist:appimage    # → desktop/release/Infinite Canvas-0.1.0.AppImage  (tested; needs libfuse2 to run)
-../build-portable.sh     # → release/InfiniteCanvas-0.1.0-linux-x64.tar.gz  (no FUSE; with start/install.sh; tested)
+npm run dist:appimage    # → desktop/release/Infinite Canvas-0.2.0.AppImage  (tested; needs libfuse2 to run)
+../build-portable.sh     # → release/InfiniteCanvas-0.2.0-linux-x64.tar.gz  (no FUSE; with start/install.sh; tested)
 npm run dist:deb         # → .deb for Ubuntu/Debian/Mint                      (config present, not yet tested)
 npm run dist:rpm         # → .rpm for Fedora/openSUSE, needs rpmbuild         (config present, not yet tested)
 ```

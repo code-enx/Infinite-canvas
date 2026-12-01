@@ -13,6 +13,7 @@ import {
   type Camera,
   type ChecklistItem,
   type ChecklistObject,
+  type ConnectorObject,
   type ImageObject,
   type LinkObject,
   type NoteObject,
@@ -21,6 +22,7 @@ import {
   type StrokeObject,
 } from './types';
 import type { Box } from './geometry';
+import { relinkConnectors } from './routing';
 
 export const FILE_EXTENSION = '.icanvas.json';
 
@@ -177,6 +179,33 @@ export function createShape(box: Box, kind: ShapeObject['kind'], partial: Partia
   };
 }
 
+export function createConnector(
+  from: ConnectorObject['from'],
+  to: ConnectorObject['to'],
+  partial: Partial<ConnectorObject> = {},
+): ConnectorObject {
+  return {
+    id: newId(),
+    type: 'connector',
+    x: Math.min(from.x, to.x),
+    y: Math.min(from.y, to.y),
+    w: Math.max(1, Math.abs(to.x - from.x)),
+    h: Math.max(1, Math.abs(to.y - from.y)),
+    rotation: 0,
+    locked: false,
+    from,
+    to,
+    style: 'orthogonal',
+    stroke: '#64748b',
+    strokeWidth: 2,
+    arrowStart: false,
+    arrowEnd: true,
+    label: '',
+    points: [[from.x, from.y], [to.x, to.y]],
+    ...partial,
+  };
+}
+
 export function strokeBounds(points: [number, number, number][], size: number): Box {
   if (points.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
   let x1 = Infinity,
@@ -210,7 +239,26 @@ export function cloneObject<T extends BoardObject>(o: T, dx = 0, dy = 0): T {
   if (copy.type === 'stroke') {
     copy.points = copy.points.map(([x, y, p]) => [x + dx, y + dy, p]);
   }
+  if (copy.type === 'connector') {
+    copy.points = copy.points.map(([x, y]) => [x + dx, y + dy]);
+    copy.from = { ...copy.from, x: copy.from.x + dx, y: copy.from.y + dy };
+    copy.to = { ...copy.to, x: copy.to.x + dx, y: copy.to.y + dy };
+  }
   return copy as T;
+}
+
+/**
+ * Clone a set of objects together: connectors keep pointing at the copies of their targets when
+ * those are part of the set, and detach (staying in place) when they are not.
+ */
+export function cloneObjects(objs: BoardObject[], dx = 0, dy = 0): BoardObject[] {
+  const idMap = new Map<string, string>();
+  const copies = objs.map((o) => { const c = cloneObject(o, dx, dy); idMap.set(o.id, c.id); return c; });
+  return copies.map((c) => {
+    if (c.type !== 'connector') return c;
+    const remap = (e: ConnectorObject['from']) => ({ ...e, objectId: e.objectId ? idMap.get(e.objectId) ?? null : null });
+    return { ...c, from: remap(c.from), to: remap(c.to) };
+  });
 }
 
 export function translateObject<T extends BoardObject>(o: T, dx: number, dy: number): T {
@@ -218,6 +266,12 @@ export function translateObject<T extends BoardObject>(o: T, dx: number, dy: num
   const moved = { ...o, x: o.x + dx, y: o.y + dy } as T;
   if (moved.type === 'stroke') {
     moved.points = moved.points.map(([x, y, p]) => [x + dx, y + dy, p]);
+  }
+  if (moved.type === 'connector') {
+    // Attached ends follow their objects; only free ends (and the cached route) move with the selection.
+    moved.points = moved.points.map(([x, y]) => [x + dx, y + dy]);
+    moved.from = { ...moved.from, x: moved.from.x + dx, y: moved.from.y + dy };
+    moved.to = { ...moved.to, x: moved.to.x + dx, y: moved.to.y + dy };
   }
   return moved;
 }
@@ -347,6 +401,29 @@ function sanitizeObject(raw: unknown): BoardObject | null {
         pressureSource: raw.pressureSource === 'pen' ? 'pen' : 'simulated',
       };
     }
+    case 'connector': {
+      const end = (raw_: unknown): ConnectorObject['from'] | null => {
+        if (!isObj(raw_)) return null;
+        return { objectId: typeof raw_.objectId === 'string' ? raw_.objectId : null, x: num(raw_.x, 0), y: num(raw_.y, 0) };
+      };
+      const from = end(raw.from);
+      const to = end(raw.to);
+      if (!from || !to) return null;
+      const pts = Array.isArray(raw.points) ? (raw.points.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [num(p[0], 0), num(p[1], 0)]) as [number, number][]) : [];
+      return {
+        ...base,
+        type: 'connector',
+        from,
+        to,
+        style: raw.style === 'straight' ? 'straight' : 'orthogonal',
+        stroke: str(raw.stroke, '#64748b'),
+        strokeWidth: Math.max(1, num(raw.strokeWidth, 2)),
+        arrowStart: raw.arrowStart === true,
+        arrowEnd: raw.arrowEnd !== false,
+        label: str(raw.label, ''),
+        points: pts.length >= 2 ? pts : [[from.x, from.y], [to.x, to.y]],
+      };
+    }
     default:
       // Unknown object types from a newer minor version are dropped but never crash the load.
       return null;
@@ -360,7 +437,9 @@ function sanitizeCamera(raw: unknown): Camera {
 
 function sanitizeBoard(raw: unknown): Board | null {
   if (!isObj(raw) || typeof raw.id !== 'string') return null;
-  const objects = Array.isArray(raw.objects) ? raw.objects.map(sanitizeObject).filter((o): o is BoardObject => o !== null) : [];
+  const parsed = Array.isArray(raw.objects) ? raw.objects.map(sanitizeObject).filter((o): o is BoardObject => o !== null) : [];
+  // Connector routes are derived data: always recompute on load (targets may have been edited by older versions).
+  const objects = relinkConnectors(null, parsed);
   const t = now();
   return {
     id: raw.id,
@@ -391,7 +470,8 @@ export function parseProject(json: string): Project {
     throw new ProjectFormatError(`This file was saved by a newer version (format ${version}). Please update the application.`);
   }
   // Migration chain. v1 → v2 needs no structural change: sanitizeObject() supplies the new
-  // defaults (notes become 'box' kind, assets default to {}). Future steps go here in order.
+  // defaults (notes become 'box' kind, assets default to {}). v2 → v3 adds the 'connector'
+  // object type only (older files simply contain none). Future steps go here in order.
   const assets: Record<string, Asset> = {};
   if (isObj(raw.assets)) for (const [id, a] of Object.entries(raw.assets)) { const s = sanitizeAsset(id, a); if (s) assets[id] = s; }
   const boards = Array.isArray(raw.boards) ? raw.boards.map(sanitizeBoard).filter((b): b is Board => b !== null) : [];

@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('icDesktop', {
   saveFile: (path, contents) => ipcRenderer.invoke('fs:saveFile', path, contents),
   saveFileAs: (contents, suggestedName) => ipcRenderer.invoke('fs:saveFileAs', contents, suggestedName),
   openFile: () => ipcRenderer.invoke('fs:openFile'),
+  readFile: (path) => ipcRenderer.invoke('fs:readFile', path),
   writeAutosave: (contents) => ipcRenderer.invoke('autosave:write', contents),
   readAutosave: () => ipcRenderer.invoke('autosave:read'),
   clearAutosave: () => ipcRenderer.invoke('autosave:clear'),
