@@ -24,9 +24,9 @@ Comparison and packaging in [SETUP.md](SETUP.md).
 
 ```bash
 cd app && npm install && npm run dev        # open http://localhost:5173
-npm test                                    # 42 unit tests
-node e2e/smoke.mjs                          # 51 end-to-end checks (needs the dev server running)
-node e2e/connectors.mjs                     # 35 checks: connectors, magnetic snapping, start screen
+npm test                                    # 75 unit tests
+node e2e/smoke.mjs                          # 67 end-to-end checks (needs the dev server running)
+node e2e/connectors.mjs                     # 61 checks: connectors, magnetic snapping, start screen
 
 cd ../desktop && npm install && npm start   # desktop window with native file dialogs
 ```
@@ -38,8 +38,11 @@ cd ../desktop && npm install && npm start   # desktop window with native file di
 - Objects: plain text (double-click anywhere), box notes with a 1 px border, **images**, **link cards**,
   rectangles, ellipses, pen strokes.
 - **Images**: drag & drop from the file manager or straight from a web page, paste from the clipboard,
-  or the Image button (PNG/JPEG/WebP/GIF/SVG/BMP/AVIF). Stored inside the project (portable), aspect-locked
-  resize, opacity, border, caption, 1:1 reset, export original. Very large images are downscaled to 4096 px.
+  or use the Image button (PNG/JPEG/WebP/GIF/SVG/BMP/AVIF). Images stay plain image objects by default,
+  with embedded portable assets, aspect-locked resize (hold Shift to resize freely), opacity, border,
+  caption, 1:1 reset, and export-original support. Add an optional multiline note area beneath any image;
+  double-click the note to edit it. The image keeps its own bounds while the note reflows and its height
+  adapts to the resized width. Very large images are downscaled to 4096 px.
 - **Links**: real URL + independent display name + description; open in the default browser, copy URL;
   drop or paste a URL to create one. Works offline (no preview fetching).
 - **Checklists**: checkbox + text rows that live in **one object**, so dragging any row (box or text)

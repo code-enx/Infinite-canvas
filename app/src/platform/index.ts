@@ -62,6 +62,8 @@ export interface Platform {
    * it cannot be fetched (offline, CORS in browser mode, not an image).
    */
   fetchImage(url: string): Promise<{ dataUrl: string; mime: string } | null>;
+  /** Read an image dropped as a file:// URI in the desktop shell. */
+  readImageFile(path: string): Promise<{ name: string; mime: string; dataUrl: string } | null>;
   /** Save a data: URL to a user-chosen location (export original image). */
   exportDataUrl(dataUrl: string, suggestedName: string): Promise<void>;
   /** Whether the host shows its own unsaved-changes dialog on close (desktop). */
@@ -316,6 +318,10 @@ export class BrowserPlatform implements Platform {
     }
   }
 
+  async readImageFile(_path: string) {
+    return null; // Browsers cannot read arbitrary file:// paths; use the file picker instead.
+  }
+
   async exportDataUrl(dataUrl: string, suggestedName: string) {
     const a = document.createElement('a');
     a.href = dataUrl;
@@ -406,6 +412,9 @@ export class ElectronPlatform implements Platform {
   }
   fetchImage(url: string) {
     return this.bridge.fetchImage(url);
+  }
+  readImageFile(path: string) {
+    return this.bridge.readImageFile(path);
   }
   exportDataUrl(dataUrl: string, suggestedName: string) {
     return this.bridge.exportDataUrl(dataUrl, suggestedName);

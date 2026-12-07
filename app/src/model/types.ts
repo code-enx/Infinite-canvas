@@ -18,9 +18,24 @@
  *  1 — notes, shapes, strokes.
  *  2 — note.kind ('text' | 'box'), fontFamily, textColor; image & link objects; project.assets.
  *      v1 files load unchanged (all new fields have defaults).
- *  2 (additive) — checklist objects. Older builds ignore unknown object types on load.
+ *  3 — checklist objects and routed connectors.
+ *  4 — relative connector attachment anchors and framed-image captions.
+ *      Older files load with centred connector anchors and plain images.
+ *  5 — image-first bounds, preserved image captions, and an optional editable note below an image.
  */
-export const FORMAT_VERSION = 3 as const;
+export const FORMAT_VERSION = 5 as const;
+
+/** Optional note layout below an image, in world units. */
+export const IMAGE_NOTE_GAP = 8;
+export const IMAGE_NOTE_MIN_HEIGHT = 64;
+
+export type ConnectorSide = 'n' | 's' | 'e' | 'w';
+export interface ConnectorAnchor {
+  /** Which side of the target object's rectangle the connector touches. */
+  side: ConnectorSide;
+  /** Position along that side, normalized from 0 (start) to 1 (end). */
+  offset: number;
+}
 
 export type ObjectId = string;
 export type BoardId = string;
@@ -68,7 +83,13 @@ export interface ImageObject extends ObjectBase {
   naturalH: number;
   opacity: number;
   borderWidth: number;
+  /** Height of the image itself. `h` is the full object height when a note is enabled. */
+  mediaH: number;
+  /** Existing short caption, drawn over the bottom of the image. */
   caption: string;
+  /** Optional multiline note area below the image. Off by default; note text is retained when hidden. */
+  noteEnabled: boolean;
+  noteText: string;
 }
 
 export interface ChecklistItem {
@@ -136,6 +157,8 @@ export interface ConnectorEnd {
   /** World position. For attached ends this is the last computed anchor (kept so the end stays put if the object is deleted). */
   x: number;
   y: number;
+  /** Relative side + offset; keeps the connector attached to the exact point when the target moves/resizes. */
+  anchor?: ConnectorAnchor;
 }
 
 /**

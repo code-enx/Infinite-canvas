@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { strokeHit, strokeToPath } from './strokes';
 import { createStroke } from '../model/document';
 import { resizeBox } from './Canvas';
+import { resizeImageBox } from './resize';
 
 describe('pressure-sensitive stroke rendering', () => {
   it('real pen pressure changes the outline (thin vs thick)', () => {
@@ -46,5 +47,15 @@ describe('resize handles', () => {
   it('keeps aspect ratio with shift on corners', () => {
     const r = resizeBox(orig, 'se', 200, 0, true);
     expect(r.w / r.h).toBeCloseTo(2);
+  });
+
+  it('keeps image ratio on side and corner handles, but lets Shift distort it', () => {
+    const east = resizeImageBox(orig, 'e', 100, 0, true);
+    const south = resizeImageBox(orig, 's', 0, 50, true);
+    const corner = resizeImageBox(orig, 'se', 100, 50, true);
+    expect(east).toMatchObject({ x: 100, y: 75, w: 300, h: 150 });
+    expect(south).toMatchObject({ x: 50, y: 100, w: 300, h: 150 });
+    expect(corner.w / corner.h).toBeCloseTo(2);
+    expect(resizeImageBox(orig, 'e', 100, 0, false)).toMatchObject({ x: 100, y: 100, w: 300, h: 100 });
   });
 });

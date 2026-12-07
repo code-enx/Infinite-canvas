@@ -8,6 +8,7 @@ OUT="release/infinite-canvas-lite-$VERSION"
 rm -rf "$OUT" && mkdir -p "$OUT"
 cp -r app/dist "$OUT/app"
 cp lite/infinite-canvas lite/install.sh lite/README.md "$OUT/"
+chmod +x "$OUT/infinite-canvas" "$OUT/install.sh"
 cp -r desktop/icons "$OUT/icons"
 rm -f "$OUT"/app/assets/*.map
 # Plain Chromium refuses <script type="module" crossorigin> from file:// (origin "null").

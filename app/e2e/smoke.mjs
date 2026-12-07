@@ -110,6 +110,59 @@ await page.keyboard.up('Space');
 const camPan = await camera();
 check('space+drag pans', Math.abs(camPan.x - camAfter.x + 100) < 2 && Math.abs(camPan.y - camAfter.y + 50) < 2);
 
+// Middle-button dragging still pans, while its synthetic clipboard paste is suppressed even in a text editor.
+await page.evaluate(() => {
+  const s = window.__icStore.getState();
+  s.setCamera({ x: 0, y: 0, zoom: 1 });
+  s.addObjects([{ id: 'MIDDLE', type: 'note', kind: 'text', x: 420, y: 300, w: 300, h: 80, rotation: 0, locked: false, text: 'Before middle click', color: '#ffffff', textColor: '#1f2430', fontSize: 16, fontFamily: 'Inter' }], false);
+  s.setSelection(['MIDDLE']);
+  s.setEditing('MIDDLE');
+});
+await page.waitForSelector('[data-oid="MIDDLE"] .note-editor');
+const middleCanvas = await page.locator('.canvas-root').boundingBox();
+const middleStart = { x: middleCanvas.x + middleCanvas.width - 100, y: middleCanvas.y + 100 };
+const camBeforeMiddle = await camera();
+await page.mouse.move(middleStart.x, middleStart.y);
+await page.mouse.down({ button: 'middle' });
+const middlePaste = await page.evaluate(() => {
+  const target = document.querySelector('[data-oid="MIDDLE"] .note-editor');
+  const dt = new DataTransfer(); dt.setData('text/plain', 'middle clipboard text');
+  const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return { prevented: event.defaultPrevented, value: target.value };
+});
+await page.mouse.move(middleStart.x + 70, middleStart.y + 35, { steps: 5 });
+await page.mouse.up({ button: 'middle' });
+const camAfterMiddle = await camera();
+check('middle-button drag still pans the canvas', Math.abs(camAfterMiddle.x - camBeforeMiddle.x) > 40 && Math.abs(camAfterMiddle.y - camBeforeMiddle.y) > 15);
+check('middle-button paste is prevented in an active text editor', middlePaste.prevented && middlePaste.value === 'Before middle click');
+const editorBox = await page.locator('[data-oid="MIDDLE"] .note-editor').boundingBox();
+await page.mouse.move(editorBox.x + 20, editorBox.y + 20);
+await page.mouse.down({ button: 'middle' });
+const directMiddlePaste = await page.evaluate(() => {
+  const target = document.querySelector('[data-oid="MIDDLE"] .note-editor');
+  const dt = new DataTransfer(); dt.setData('text/plain', 'middle click in editor');
+  const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return { prevented: event.defaultPrevented, value: target.value };
+});
+await page.mouse.up({ button: 'middle' });
+check('middle-click directly on the editor also cannot paste text', directMiddlePaste.prevented && directMiddlePaste.value === 'Before middle click');
+const countBeforeMiddleDrop = (await objects()).length;
+const rootBox = await page.locator('.canvas-root').boundingBox();
+await page.mouse.move(rootBox.x + rootBox.width - 40, rootBox.y + 80);
+await page.mouse.down({ button: 'middle' });
+await page.evaluate(() => {
+  const target = document.querySelector('.canvas-root');
+  const dt = new DataTransfer(); dt.setData('text/plain', 'middle click should not create text');
+  target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+});
+await page.mouse.move(rootBox.x + rootBox.width - 10, rootBox.y + 110, { steps: 3 });
+await page.mouse.up({ button: 'middle' });
+await page.waitForTimeout(50);
+check('middle-button paste does not create a text object on the board', (await objects()).length === countBeforeMiddleDrop);
+await page.evaluate(() => window.__icStore.getState().setEditing(null));
+
 // 10. Marquee selects multiple, Delete removes them, undo brings back.
 await page.evaluate(() => { const s = window.__icStore.getState(); s.setCamera({ x: 0, y: 0, zoom: 1 }); });
 await page.mouse.move(260, 60); await page.mouse.down(); await page.mouse.move(1270, 790, { steps: 5 }); await page.mouse.up();
@@ -167,16 +220,20 @@ const dropAt = async (payload) => page.evaluate(async ({ x, y, payload }) => {
   const dt = new DataTransfer();
   if (payload.file) {
     const res = await fetch(payload.file.dataUrl); const blob = await res.blob();
-    dt.items.add(new File([blob], payload.file.name, { type: blob.type }));
+    dt.items.add(new File([blob], payload.file.name, { type: payload.file.type ?? blob.type }));
   }
-  for (const [k, v] of Object.entries(payload.data ?? {})) dt.setData(k, v);
+  for (const [k, v] of Object.entries(payload.data ?? {})) {
+    if (payload.asItems) dt.items.add(v, k);
+    else dt.setData(k, v);
+  }
+  if (payload.noGetData) Object.defineProperty(dt, 'getData', { value: () => '' });
   const el = document.elementFromPoint(x, y);
   el.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
   el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
 }, { x: 900, y: 300, payload });
 const pngDataUrl = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 320; c.height = 200; const g = c.getContext('2d'); g.fillStyle = '#4f8'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#036'; g.fillRect(40, 40, 240, 120); return c.toDataURL('image/png'); });
 const nBefore = (await objects()).length;
-await dropAt({ file: { dataUrl: pngDataUrl, name: 'cave.png' } });
+await dropAt({ file: { dataUrl: pngDataUrl, name: 'cave.png', type: '' } }); // native file drags sometimes omit MIME metadata
 await page.waitForFunction((n) => { const s = window.__icStore.getState(); return s.project.boards.find((b) => b.id === s.boardId).objects.length > n; }, nBefore);
 objs = await objects();
 const img = objs.find((o) => o.type === 'image');
@@ -184,11 +241,63 @@ const assets = (await state()).project.assets;
 check('dropped PNG becomes an embedded image object (320×200, asset stored)', !!img && img.naturalW === 320 && img.naturalH === 200 && !!img.assetId && assets[img.assetId]?.mime === 'image/png');
 check('dropped image lands at the drop point', !!img && Math.abs(img.x - (900 - off.x)) < 1 && Math.abs(img.y - (300 - off.y)) < 1);
 check('image renders an <img> from the asset', (await page.locator('.obj-image img').count()) === 1);
+check('new images keep plain image bounds with note-taking opt-in', !!img && !img.noteEnabled && img.w === 320 && img.mediaH === 200 && img.h === 200, `${img.w}×${img.h}`);
+
+// The optional note stays below the original image; it does not replace it with a card.
+const imageNode = page.locator(`[data-oid="${img.id}"]`);
+const imageCountBeforeNote = (await objects()).length;
+check('new image has no note area until one is added', !img.noteEnabled && await imageNode.locator('.image-note-body').count() === 0);
+await page.click('.toolbar.sub[aria-label="Image options"] button:has-text("Add note below")');
+await page.waitForFunction((id) => window.__icStore.getState().board().objects.find((o) => o.id === id)?.noteEnabled === true, img.id);
+check('Add note below reveals a separate editable area beneath the image', await imageNode.locator('.image-note-body').count() === 1 && await imageNode.locator('.image-note-placeholder').isVisible());
+const noteAreaBox = await imageNode.locator('.image-note-body').boundingBox();
+await page.mouse.dblclick(noteAreaBox.x + noteAreaBox.width / 2, noteAreaBox.y + noteAreaBox.height / 2);
+await page.waitForSelector('.image-note-editor');
+const noteText = 'A note for this image, with enough detail to wrap as the image width changes. '.repeat(6);
+await page.locator('.image-note-editor').fill(noteText);
+await page.keyboard.press('Escape');
+await page.waitForFunction(({ id, text }) => window.__icStore.getState().board().objects.find((o) => o.id === id)?.noteText === text, { id: img.id, text: noteText });
+let notedImage = (await objects()).find((o) => o.id === img.id);
+check('double-click edits a multiline note below the image and expands object bounds', notedImage.noteText === noteText && notedImage.noteEnabled && notedImage.h > notedImage.mediaH);
+check('image and note remain one movable object when edited', (await objects()).length === imageCountBeforeNote && await imageNode.locator('img').count() === 1 && await imageNode.locator('.image-note-body').count() === 1);
+await page.fill('input[aria-label="Image caption"]', 'Mood reference');
+notedImage = (await objects()).find((o) => o.id === img.id);
+check('the existing image caption remains independent from the note below', notedImage.caption === 'Mood reference' && notedImage.noteText === noteText && await imageNode.locator('.image-caption-overlay').textContent() === 'Mood reference');
+await page.click('.toolbar.sub[aria-label="Image options"] button:has-text("Hide note")');
+notedImage = (await objects()).find((o) => o.id === img.id);
+check('hiding the optional note preserves the original image bounds and stored note text', !notedImage.noteEnabled && notedImage.h === notedImage.mediaH && notedImage.noteText === noteText);
+await page.click('.toolbar.sub[aria-label="Image options"] button:has-text("Add note below")');
+await page.waitForFunction((id) => window.__icStore.getState().board().objects.find((o) => o.id === id)?.noteEnabled === true, img.id);
+notedImage = (await objects()).find((o) => o.id === img.id);
+check('the note can be shown again without losing its text', notedImage.noteEnabled && notedImage.noteText === noteText);
 
 // 18. Drag from a website: text/html with <img src=data:> (what browsers hand over for an image drag).
 await dropAt({ data: { 'text/html': `<img src="${pngDataUrl}" alt="x">`, 'text/uri-list': 'https://example.com/page' } });
 await page.waitForFunction(() => document.querySelectorAll('.obj-image').length >= 2);
 check('website <img> drag (text/html) becomes an image', (await objects()).filter((o) => o.type === 'image').length === 2);
+
+// A browser can send an image URL through DownloadURL even when the CDN URL has no extension.
+const opaqueImageUrl = 'https://images.example.test/object?id=42';
+await page.route(opaqueImageUrl, async (route) => {
+  const body = Buffer.from(pngDataUrl.split(',')[1], 'base64');
+  await route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body });
+});
+await dropAt({ data: { DownloadURL: `image/png:remote-cave.png:${opaqueImageUrl}` } });
+await page.waitForFunction(() => document.querySelectorAll('.obj-image').length >= 3);
+check('extensionless website image DownloadURL is imported as an image', (await objects()).filter((o) => o.type === 'image').length === 3);
+
+// Native file managers may provide only a file:// URI string (and getAsString, not getData).
+await page.evaluate((dataUrl) => {
+  const store = window.__icStore;
+  window.__savedCanvasPlatform = store.getState().platform;
+  window.__readDroppedPath = '';
+  store.setState({ platform: { kind: 'electron', readImageFile: async (path) => { window.__readDroppedPath = path; return { name: 'desktop.png', mime: 'image/png', dataUrl }; } } });
+}, pngDataUrl);
+await dropAt({ asItems: true, noGetData: true, data: { 'text/uri-list': 'file:///tmp/desktop.png' } });
+await page.waitForFunction(() => document.querySelectorAll('.obj-image').length >= 4);
+const readDroppedPath = await page.evaluate(() => window.__readDroppedPath);
+check('file-manager file:// drop imports through the desktop image bridge', readDroppedPath === '/tmp/desktop.png' && (await objects()).filter((o) => o.type === 'image').length === 4, readDroppedPath);
+await page.evaluate(() => window.__icStore.setState({ platform: window.__savedCanvasPlatform }));
 
 // 19. Drag a URL → link card with host as fallback title; drag text → text object.
 await dropAt({ data: { 'text/uri-list': 'https://www.blender.org/', 'text/plain': 'https://www.blender.org/' } });
@@ -223,18 +332,29 @@ await page.evaluate(async (dataUrl) => {
 await page.waitForFunction((n) => { const s = window.__icStore.getState(); return s.project.boards.find((b) => b.id === s.boardId).objects.filter((o) => o.type === 'image').length > n; }, imgsBefore);
 check('pasting an image adds an image object', true);
 
-// 22. Images resize with locked aspect ratio by default.
-await page.evaluate(() => { const s = window.__icStore.getState(); const im = s.board().objects.find((o) => o.type === 'image'); s.setSelection([im.id]); s.setCamera({ x: 0, y: 0, zoom: 1 }); });
-const imSel = (await objects()).find((o) => o.type === 'image');
-const h = await page.locator('[data-handle=se]').boundingBox();
-await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2); await page.mouse.down(); await page.mouse.move(h.x + 100, h.y + 10, { steps: 5 }); await page.mouse.up();
+// 22. Images resize from the original media bounds; the optional note reflows to the new width.
+await page.evaluate((id) => { const s = window.__icStore.getState(); s.bringForward([id], true); s.setSelection([id]); s.setCamera({ x: 0, y: 0, zoom: 1 }); }, img.id);
+const imSel = (await objects()).find((o) => o.id === img.id);
+const selectedImageNode = page.locator(`[data-oid="${imSel.id}"]`);
+const mediaBefore = await selectedImageNode.locator('.image-media').boundingBox();
+const noteBefore = await selectedImageNode.locator('.image-note-body').boundingBox();
+const handle = await page.locator('.selection-box [data-handle="e"]').boundingBox();
+await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2); await page.mouse.down();
+await page.mouse.move(handle.x + 100, handle.y + handle.height / 2, { steps: 5 }); await page.mouse.up();
+await page.waitForTimeout(80);
 const imAfter = (await objects()).find((o) => o.id === imSel.id);
-check('image resize keeps aspect ratio', Math.abs(imAfter.w / imAfter.h - imSel.w / imSel.h) < 0.01 && imAfter.w > imSel.w);
+const mediaAfter = await selectedImageNode.locator('.image-media').boundingBox();
+const noteAfter = await selectedImageNode.locator('.image-note-body').boundingBox();
+const imageContentRatio = (box) => box.width / box.height;
+check('image resize preserves media aspect ratio and keeps the note directly below', Math.abs(imageContentRatio(mediaAfter) - imageContentRatio(mediaBefore)) < 0.01 && mediaAfter.width > mediaBefore.width && Math.abs(noteAfter.width - mediaAfter.width) < 1 && noteAfter.y >= mediaAfter.y + mediaAfter.height, `${imageContentRatio(mediaBefore).toFixed(3)} → ${imageContentRatio(mediaAfter).toFixed(3)}`);
+check('note text reflows and note height adapts to the wider resized layout', noteAfter.height < noteBefore.height && imAfter.noteEnabled && imAfter.h > imAfter.mediaH, `${noteBefore.height.toFixed(0)} → ${noteAfter.height.toFixed(0)} px`);
 
 // 23. Save → reload JSON: assets and images survive.
 const json2 = await page.evaluate(() => { const m = window.__icStore; return JSON.stringify(m.getState().project); });
 await page.evaluate((j) => window.__icStore.getState().loadProjectFromJson(j, 'x.icanvas.json'), json2);
-check('images + assets survive save/load', (await objects()).filter((o) => o.type === 'image').length === 3 && Object.keys((await state()).project.assets).length >= 1);
+check('images + assets survive save/load', (await objects()).filter((o) => o.type === 'image').length === 5 && Object.keys((await state()).project.assets).length >= 1);
+const restoredImage = (await objects()).find((o) => o.id === img.id);
+check('image note, caption, and independent media height survive save/load', restoredImage.noteEnabled && restoredImage.noteText === noteText && restoredImage.caption === 'Mood reference' && restoredImage.mediaH > 200);
 await page.evaluate(() => { const s = window.__icStore.getState(); s.setSelection([]); });
 await page.screenshot({ path: 'e2e/screenshot-media.png' });
 

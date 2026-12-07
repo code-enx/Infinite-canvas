@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CLIPBOARD_MARKER, useStore, type Tool } from '../store/useStore';
-import type { BoardObject, ConnectorObject, ObjectId } from '../model/types';
+import { IMAGE_NOTE_GAP } from '../model/types';
+import type { BoardObject, ConnectorAnchor, ConnectorObject, ImageObject, ObjectId } from '../model/types';
 import {
   cameraToFit,
   expandBox,
@@ -14,28 +15,30 @@ import {
   type Box,
   type Point,
 } from '../model/geometry';
-import { createChecklist, createConnector, createLink, createNote, createShape, createStroke, translateObject } from '../model/document';
-import { SNAP_PX, polylineHit, routeConnector, snapTarget } from '../model/routing';
+import { createChecklist, createConnector, createLink, createNote, createShape, createStroke, imageContentBox, imageNoteAreaHeight, imageOriginalSize, translateObject, withImageNote } from '../model/document';
+import { anchorAtPoint, pointOnSide, SNAP_PX, polylineHit, routeConnector, snapTarget } from '../model/routing';
 import { importDataTransfer, type ImportResult } from './importers';
 import { GridLayer } from './GridLayer';
+import { resizeBox, resizeImageBox, type ResizeHandle } from './resize';
+export { resizeBox } from './resize';
 import { ObjectView } from './ObjectView';
 import { strokeHit, strokeToPath } from './strokes';
 import { hasRealPressure, isBarrelButton, isEraserButton, PenStats, samplesFromEvent } from './penInput';
 import { ContextMenu, type MenuItem } from '../components/ContextMenu';
 import { useFilePicker } from '../components/FilePickerContext';
 
-type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+type Handle = ResizeHandle;
 
 type Gesture =
-  | { kind: 'pan'; pointerId: number; startClient: Point; startCam: { x: number; y: number } }
+  | { kind: 'pan'; pointerId: number; startClient: Point; startCam: { x: number; y: number }; middle?: boolean }
   | { kind: 'marquee'; pointerId: number; start: Point; current: Point; additive: boolean; base: ObjectId[] }
   | { kind: 'move'; pointerId: number; start: Point; originals: BoardObject[]; moved: boolean }
-  | { kind: 'resize'; pointerId: number; handle: Handle; id: ObjectId; orig: Box; start: Point; committed: boolean }
+  | { kind: 'resize'; pointerId: number; handle: Handle; id: ObjectId; orig: Box; imageOrig?: ImageObject; start: Point; committed: boolean }
   | { kind: 'draw'; pointerId: number; points: [number, number, number][]; pressureSource: 'pen' | 'simulated' }
   | { kind: 'create'; pointerId: number; shape: 'rect' | 'ellipse'; start: Point; current: Point }
   | { kind: 'erase'; pointerId: number; committed: boolean }
   /** Connector tool: drag from an object (or a free point) to another. */
-  | { kind: 'connect'; pointerId: number; fromId: ObjectId | null; start: Point; current: Point; targetId: ObjectId | null }
+  | { kind: 'connect'; pointerId: number; fromId: ObjectId | null; fromAnchor?: ConnectorAnchor; start: Point; current: Point; targetId: ObjectId | null }
   /** Select tool: dragging one end of an existing connector to re-attach / free it. */
   | { kind: 'connector-end'; pointerId: number; id: ObjectId; end: 'from' | 'to'; current: Point; targetId: ObjectId | null; committed: boolean }
   | { kind: 'pinch' };
@@ -60,6 +63,8 @@ export function Canvas() {
   const touchesRef = useRef(new Map<number, Point>());
   const pinchRef = useRef<{ dist: number; mid: Point } | null>(null);
   const spaceRef = useRef(false);
+  const suppressMiddlePasteUntilRef = useRef(0);
+  const keyboardPasteUntilRef = useRef(0);
   const rafRef = useRef(0);
 
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -173,6 +178,42 @@ export function Canvas() {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  // Mark keyboard paste shortcuts separately: ClipboardEvent itself has no modifier-key fields.
+  // This keeps a deliberate Ctrl/Cmd+V working even immediately after a middle-button pan.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') keyboardPasteUntilRef.current = Date.now() + 500;
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  // Linux/Electron can synthesize a system-clipboard paste after a middle click. Keep the
+  // middle-button pan gesture, but cancel that auxiliary-click default so copied text is not
+  // inserted on pointer release.
+  useEffect(() => {
+    const onMiddlePointerDown = (event: PointerEvent) => {
+      if (event.button === 1 && rootRef.current?.contains(event.target as Node)) suppressMiddlePasteUntilRef.current = Date.now() + 400;
+    };
+    const onMiddleDown = (event: MouseEvent) => {
+      if (event.button === 1 && rootRef.current?.contains(event.target as Node)) suppressMiddlePasteUntilRef.current = Date.now() + 400;
+    };
+    const onAuxClick = (event: MouseEvent) => {
+      if (event.button !== 1 || !rootRef.current?.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      suppressMiddlePasteUntilRef.current = Date.now() + 900;
+    };
+    window.addEventListener('pointerdown', onMiddlePointerDown, true);
+    window.addEventListener('mousedown', onMiddleDown, true);
+    window.addEventListener('auxclick', onAuxClick, true);
+    return () => {
+      window.removeEventListener('pointerdown', onMiddlePointerDown, true);
+      window.removeEventListener('mousedown', onMiddleDown, true);
+      window.removeEventListener('auxclick', onAuxClick, true);
+    };
+  }, []);
+
   // --- pointer down ----------------------------------------------------------
   const onPointerDown = (e: React.PointerEvent) => {
     const s = useStore.getState();
@@ -200,8 +241,9 @@ export function Canvas() {
     const capture = () => rootRef.current!.setPointerCapture(e.pointerId);
 
     if (e.button === 1 || spaceRef.current || t === 'hand') {
+      if (e.button === 1) suppressMiddlePasteUntilRef.current = Date.now() + 400;
       capture();
-      gestureRef.current = { kind: 'pan', pointerId: e.pointerId, startClient: { x: e.clientX, y: e.clientY }, startCam: { x: s.board().camera.x, y: s.board().camera.y } };
+      gestureRef.current = { kind: 'pan', pointerId: e.pointerId, startClient: { x: e.clientX, y: e.clientY }, startCam: { x: s.board().camera.x, y: s.board().camera.y }, middle: e.button === 1 };
       e.preventDefault();
       return;
     }
@@ -266,8 +308,10 @@ export function Canvas() {
     if (t === 'connector') {
       capture();
       const from = snapTarget(world, s.board().objects, SNAP_PX / s.board().camera.zoom);
-      gestureRef.current = { kind: 'connect', pointerId: e.pointerId, fromId: from?.id ?? null, start: world, current: world, targetId: null };
-      setConnecting({ points: [[world.x, world.y], [world.x, world.y]], targetId: from?.id ?? null, fromId: from?.id ?? null });
+      const fromAnchor = from ? anchorAtPoint({ x: from.x, y: from.y, w: from.w, h: from.h }, world) : undefined;
+      const fromId = from?.id ?? null;
+      gestureRef.current = { kind: 'connect', pointerId: e.pointerId, fromId, fromAnchor, start: world, current: world, targetId: null };
+      setConnecting({ points: previewRoute(s.board().objects, fromId, world, null, world, fromAnchor), targetId: fromId, fromId });
       s.setEditing(null);
       if (s.selection.length) s.setSelection([]);
       e.preventDefault();
@@ -286,7 +330,16 @@ export function Canvas() {
       }
       if (o && !o.locked && o.type !== 'connector') {
         capture();
-        gestureRef.current = { kind: 'resize', pointerId: e.pointerId, handle: handleEl.dataset.handle as Handle, id: o.id, orig: { x: o.x, y: o.y, w: o.w, h: o.h }, start: world, committed: false };
+        gestureRef.current = {
+          kind: 'resize',
+          pointerId: e.pointerId,
+          handle: handleEl.dataset.handle as Handle,
+          id: o.id,
+          orig: { x: o.x, y: o.y, w: o.w, h: o.h },
+          ...(o.type === 'image' ? { imageOrig: o } : {}),
+          start: world,
+          committed: false,
+        };
         e.preventDefault();
         return;
       }
@@ -393,18 +446,55 @@ export function Canvas() {
           s.commit();
         }
         const w = toWorld(e.clientX, e.clientY);
-        const target = s.board().objects.find((o) => o.id === g.id);
-        // Images keep their aspect ratio unless Shift is held; other objects are free unless Shift is held.
-        const keepRatio = target?.type === 'image' ? !e.shiftKey : e.shiftKey;
-        const box = resizeBox(g.orig, g.handle, w.x - g.start.x, w.y - g.start.y, keepRatio);
-        if (settings.snapToGrid) {
-          const gs = settings.gridSize;
-          box.x = snap(box.x, gs);
-          box.y = snap(box.y, gs);
-          box.w = Math.max(gs, snap(box.w, gs));
-          box.h = Math.max(gs, snap(box.h, gs));
+        const dx = w.x - g.start.x;
+        const dy = w.y - g.start.y;
+
+        // Always resize from the dimensions captured on pointer-down. Using live object bounds
+        // here compounds the same pointer delta on every move event and makes images jump/stretch.
+        if (g.imageOrig) {
+          const originalMedia = imageContentBox(g.imageOrig);
+          const media = resizeImageBox(originalMedia, g.handle, dx, dy, !e.shiftKey);
+          if (settings.snapToGrid) {
+            const gs = settings.gridSize;
+            if (e.shiftKey) {
+              media.w = Math.max(16, snap(media.w, gs));
+              media.h = Math.max(16, snap(media.h, gs));
+            } else {
+              const snappedWidth = Math.max(16, snap(media.w, gs));
+              const scale = Math.max(16 / originalMedia.w, 16 / originalMedia.h, snappedWidth / originalMedia.w);
+              media.w = originalMedia.w * scale;
+              media.h = originalMedia.h * scale;
+              if (g.handle.includes('w')) media.x = originalMedia.x + originalMedia.w - media.w;
+              else if (g.handle.includes('e')) media.x = originalMedia.x;
+              else media.x = originalMedia.x + (originalMedia.w - media.w) / 2;
+              if (g.handle.includes('n')) media.y = originalMedia.y + originalMedia.h - media.h;
+              else if (g.handle.includes('s')) media.y = originalMedia.y;
+              else media.y = originalMedia.y + (originalMedia.h - media.h) / 2;
+            }
+            media.x = snap(media.x, gs);
+            media.y = snap(media.y, gs);
+          }
+          const noteH = g.imageOrig.noteEnabled ? imageNoteAreaHeight(g.imageOrig) : 0;
+          s.updateObjects({
+            [g.id]: {
+              x: media.x,
+              y: media.y,
+              w: media.w,
+              mediaH: media.h,
+              h: media.h + (g.imageOrig.noteEnabled ? IMAGE_NOTE_GAP + noteH : 0),
+            },
+          });
+        } else {
+          const box = resizeBox(g.orig, g.handle, dx, dy, e.shiftKey);
+          if (settings.snapToGrid) {
+            const gs = settings.gridSize;
+            box.x = snap(box.x, gs);
+            box.y = snap(box.y, gs);
+            box.w = Math.max(gs, snap(box.w, gs));
+            box.h = Math.max(gs, snap(box.h, gs));
+          }
+          s.updateObjects({ [g.id]: box });
         }
-        s.updateObjects({ [g.id]: box });
         return;
       }
       case 'draw': {
@@ -443,9 +533,10 @@ export function Canvas() {
         const w = toWorld(e.clientX, e.clientY);
         const objs = s.board().objects;
         const target = snapTarget(w, objs, SNAP_PX / s.board().camera.zoom, g.fromId);
+        const toAnchor = target ? anchorAtPoint({ x: target.x, y: target.y, w: target.w, h: target.h }, w) : undefined;
         g.current = w;
         g.targetId = target?.id ?? null;
-        setConnecting({ points: previewRoute(objs, g.fromId, g.start, target?.id ?? null, w), targetId: g.targetId, fromId: g.fromId });
+        setConnecting({ points: previewRoute(objs, g.fromId, g.start, target?.id ?? null, w, g.fromAnchor, toAnchor), targetId: g.targetId, fromId: g.fromId });
         return;
       }
       case 'connector-end': {
@@ -458,23 +549,25 @@ export function Canvas() {
         }
         const otherId = g.end === 'from' ? c.to.objectId : c.from.objectId;
         const target = snapTarget(w, s.board().objects, SNAP_PX / s.board().camera.zoom, otherId);
+        const anchor = target ? anchorAtPoint({ x: target.x, y: target.y, w: target.w, h: target.h }, w) : undefined;
+        const point = target && anchor ? pointOnSide({ x: target.x, y: target.y, w: target.w, h: target.h }, anchor) : w;
         g.targetId = target?.id ?? null;
         g.current = w;
-        s.updateObjects({ [c.id]: { [g.end]: { objectId: target?.id ?? null, x: w.x, y: w.y } } as Partial<ConnectorObject> });
+        s.updateObjects({ [c.id]: { [g.end]: { objectId: target?.id ?? null, x: point.x, y: point.y, ...(anchor ? { anchor } : {}) } } as Partial<ConnectorObject> });
         return;
       }
     }
   };
 
   /** Preview polyline for the connector being dragged (same router as the real thing). */
-  const previewRoute = (objs: BoardObject[], fromId: ObjectId | null, start: Point, toId: ObjectId | null, cur: Point): [number, number][] => {
+  const previewRoute = (objs: BoardObject[], fromId: ObjectId | null, start: Point, toId: ObjectId | null, cur: Point, fromAnchor?: ConnectorAnchor, toAnchor?: ConnectorAnchor): [number, number][] => {
     const byId = new Map(objs.map((o) => [o.id, o]));
     const fo = fromId ? byId.get(fromId) : undefined;
     const to = toId ? byId.get(toId) : undefined;
     const obstacles = objs.filter((o) => o.type !== 'connector' && o.type !== 'stroke' && o.id !== fromId && o.id !== toId);
     return routeConnector(
-      { box: fo ? { x: fo.x, y: fo.y, w: fo.w, h: fo.h } : null, point: start },
-      { box: to ? { x: to.x, y: to.y, w: to.w, h: to.h } : null, point: cur },
+      { box: fo ? { x: fo.x, y: fo.y, w: fo.w, h: fo.h } : null, point: start, anchor: fromAnchor },
+      { box: to ? { x: to.x, y: to.y, w: to.w, h: to.h } : null, point: cur, anchor: toAnchor },
       useStore.getState().connectorStyle,
       obstacles,
     );
@@ -495,6 +588,7 @@ export function Canvas() {
       return;
     }
     if (!g || !('pointerId' in g) || g.pointerId !== e.pointerId) return;
+    if (g.kind === 'pan' && g.middle) suppressMiddlePasteUntilRef.current = Date.now() + 900;
     gestureRef.current = null;
     try {
       rootRef.current!.releasePointerCapture(e.pointerId);
@@ -541,8 +635,20 @@ export function Canvas() {
         if (len < 6 && !(g.fromId && g.targetId)) break;
         if (g.fromId && g.fromId === g.targetId) break;
         const pref = { style: s.connectorStyle, stroke: s.connectorColor, arrowEnd: s.connectorArrow };
-        const c = createConnector({ objectId: g.fromId, x: g.start.x, y: g.start.y }, { objectId: g.targetId, x: g.current.x, y: g.current.y }, pref);
-        void objs;
+        const byId = new Map(objs.map((o) => [o.id, o]));
+        const fromObject = g.fromId ? byId.get(g.fromId) : undefined;
+        const toObject = g.targetId ? byId.get(g.targetId) : undefined;
+        const fromBox = fromObject ? { x: fromObject.x, y: fromObject.y, w: fromObject.w, h: fromObject.h } : null;
+        const toBox = toObject ? { x: toObject.x, y: toObject.y, w: toObject.w, h: toObject.h } : null;
+        const fromAnchor = fromBox ? g.fromAnchor ?? anchorAtPoint(fromBox, g.start) : undefined;
+        const toAnchor = toBox ? anchorAtPoint(toBox, g.current) : undefined;
+        const fromPoint = fromBox && fromAnchor ? pointOnSide(fromBox, fromAnchor) : g.start;
+        const toPoint = toBox && toAnchor ? pointOnSide(toBox, toAnchor) : g.current;
+        const c = createConnector(
+          { objectId: g.fromId, x: fromPoint.x, y: fromPoint.y, ...(fromAnchor ? { anchor: fromAnchor } : {}) },
+          { objectId: g.targetId, x: toPoint.x, y: toPoint.y, ...(toAnchor ? { anchor: toAnchor } : {}) },
+          pref,
+        );
         s.addObjects([c], true);
         if (!e.shiftKey) s.setTool('select'); // hold Shift to keep connecting
         break;
@@ -550,7 +656,7 @@ export function Canvas() {
       case 'connector-end': {
         const c = s.board().objects.find((o) => o.id === g.id) as ConnectorObject | undefined;
         // Dropping both ends on the same object makes no sense: snap the moved end free instead.
-        if (c && c.from.objectId && c.from.objectId === c.to.objectId) s.updateObjects({ [c.id]: { [g.end]: { ...c[g.end], objectId: null } } as Partial<ConnectorObject> });
+        if (c && c.from.objectId && c.from.objectId === c.to.objectId) s.updateObjects({ [c.id]: { [g.end]: { ...c[g.end], objectId: null, anchor: undefined } } as Partial<ConnectorObject> });
         break;
       }
       case 'move':
@@ -582,8 +688,10 @@ export function Canvas() {
     const s = useStore.getState();
     if (s.tool !== 'select') return;
     // Pointer capture during the preceding click retargets dblclick to the root; hit-test by position instead.
-    const hit = objectAt(document.elementFromPoint(e.clientX, e.clientY));
-    if (hit?.type === 'note' || hit?.type === 'link' || hit?.type === 'checklist') {
+    const targetEl = document.elementFromPoint(e.clientX, e.clientY);
+    const hit = objectAt(targetEl);
+    const onImageNote = hit?.type === 'image' && hit.noteEnabled && !!targetEl?.closest('.image-note-body');
+    if (hit && (hit.type === 'note' || hit.type === 'link' || hit.type === 'checklist' || onImageNote)) {
       if (hit.locked) return;
       s.setSelection([hit.id]);
       s.commit();
@@ -634,7 +742,7 @@ export function Canvas() {
           { label: 'Straight', disabled: hit.style === 'straight', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { style: 'straight' } }); } },
           { label: 'Reverse direction', onSelect: flip },
           { label: hit.label ? 'Edit label…' : 'Add label…', onSelect: () => { const v = window.prompt('Connector label', hit.label); if (v !== null) { s.commit(); s.updateObjects({ [hit.id]: { label: v.trim() } }); } } },
-          { label: 'Detach both ends', disabled: !hit.from.objectId && !hit.to.objectId, onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { from: { ...hit.from, objectId: null }, to: { ...hit.to, objectId: null } } }); } },
+          { label: 'Detach both ends', disabled: !hit.from.objectId && !hit.to.objectId, onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { from: { ...hit.from, objectId: null, anchor: undefined }, to: { ...hit.to, objectId: null, anchor: undefined } } }); } },
           { separator: true },
           { label: 'Remove connector', shortcut: 'Del', danger: true, onSelect: () => s.deleteObjects([hit.id]) },
           { separator: true },
@@ -643,7 +751,15 @@ export function Canvas() {
       if (hit.type === 'image') {
         const asset = hit.assetId ? s.project.assets[hit.assetId] : undefined;
         extra.push(
-          { label: 'Reset to original size', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: { w: hit.naturalW, h: hit.naturalH } }); } },
+          {
+            label: hit.noteEnabled ? 'Hide note below image' : 'Add note below image',
+            onSelect: () => {
+              s.commit();
+              const next = withImageNote(hit, !hit.noteEnabled);
+              s.updateObjects({ [hit.id]: { x: next.x, y: next.y, w: next.w, h: next.h, mediaH: next.mediaH, noteEnabled: next.noteEnabled } });
+            },
+          },
+          { label: 'Reset to original size', onSelect: () => { s.commit(); s.updateObjects({ [hit.id]: imageOriginalSize(hit) }); } },
           {
             label: asset ? 'Export original image…' : 'Open image source',
             onSelect: () => {
@@ -716,6 +832,7 @@ export function Canvas() {
 
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     setDragOver(false);
     const at = toWorld(e.clientX, e.clientY);
     void importDataTransfer(e.dataTransfer, at).then(applyImport).catch((err) => useStore.getState().setToast(`Import failed: ${String(err)}`));
@@ -723,6 +840,11 @@ export function Canvas() {
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (Date.now() < suppressMiddlePasteUntilRef.current && Date.now() >= keyboardPasteUntilRef.current) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (isTypingTarget(e.target) || !e.clipboardData) return;
       const s = useStore.getState();
       const text = e.clipboardData.getData('text/plain');
@@ -739,8 +861,8 @@ export function Canvas() {
         else applyImport(r);
       });
     };
-    window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
+    window.addEventListener('paste', onPaste, true);
+    return () => window.removeEventListener('paste', onPaste, true);
   }, [applyImport]);
 
   const zoomToFit = useCallback(() => {
@@ -807,7 +929,7 @@ export function Canvas() {
       onPointerCancel={finish}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
-      onDragOver={(e) => {
+      onDragOverCapture={(e) => {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
         if (!dragOver) setDragOver(true);
@@ -815,7 +937,7 @@ export function Canvas() {
       onDragLeave={(e) => {
         if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
       }}
-      onDrop={onDrop}
+      onDropCapture={onDrop}
     >
       <GridLayer camera={camera} width={size.w} height={size.h} grid={settings.grid} gridSize={settings.gridSize} dark={dark} />
 
@@ -903,25 +1025,3 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 }
 
-export function resizeBox(orig: Box, handle: Handle, dx: number, dy: number, keepRatio: boolean): Box {
-  const MIN = 16;
-  let { x, y, w, h } = orig;
-  if (handle.includes('e')) w = Math.max(MIN, orig.w + dx);
-  if (handle.includes('s')) h = Math.max(MIN, orig.h + dy);
-  if (handle.includes('w')) {
-    w = Math.max(MIN, orig.w - dx);
-    x = orig.x + orig.w - w;
-  }
-  if (handle.includes('n')) {
-    h = Math.max(MIN, orig.h - dy);
-    y = orig.y + orig.h - h;
-  }
-  if (keepRatio && handle.length === 2) {
-    const ratio = orig.w / orig.h;
-    if (w / h > ratio) w = h * ratio;
-    else h = w / ratio;
-    if (handle.includes('w')) x = orig.x + orig.w - w;
-    if (handle.includes('n')) y = orig.y + orig.h - h;
-  }
-  return { x, y, w, h };
-}

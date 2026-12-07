@@ -1,10 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { FONT_ALIASES, FONT_FAMILIES, HIGHLIGHT_COLORS, type BoardObject, type ConnectorObject, type ImageObject, type LinkObject, type NoteObject, type ShapeObject, type StrokeObject } from '../model/types';
+import { FONT_ALIASES, FONT_FAMILIES, HIGHLIGHT_COLORS, IMAGE_NOTE_GAP, IMAGE_NOTE_MIN_HEIGHT, type BoardObject, type ConnectorObject, type ImageObject, type LinkObject, type NoteObject, type ShapeObject, type StrokeObject } from '../model/types';
 import { pointAlong } from '../model/routing';
 import { splitHighlights, toggleHighlight } from '../model/highlight';
 import { cachedStrokePath } from './strokes';
 import { useStore } from '../store/useStore';
-import { hostOf, normalizeUrl } from '../model/document';
+import { hostOf, imageContentBox, normalizeUrl } from '../model/document';
 import { Icon } from '../components/Icon';
 import { ChecklistView } from './ChecklistView';
 import { CANVAS_BG, readableTextColor } from './contrast';
@@ -46,7 +46,7 @@ export const ObjectView = memo(function ObjectView({ object, selected, editing, 
       {object.type === 'note' && <NoteView o={object} editing={editing} zoom={zoom} />}
       {object.type === 'shape' && <ShapeView o={object} />}
       {object.type === 'stroke' && <StrokeView o={object} />}
-      {object.type === 'image' && <ImageView o={object} />}
+      {object.type === 'image' && <ImageView o={object} editing={editing} />}
       {object.type === 'link' && <LinkView o={object} editing={editing} />}
       {object.type === 'checklist' && <ChecklistView o={object} editing={editing} />}
       {object.type === 'connector' && <ConnectorView o={object} selected={selected} zoom={zoom} />}
@@ -218,23 +218,84 @@ function StrokeView({ o }: { o: StrokeObject }) {
 }
 
 // ---------------------------------------------------------------------------
-function ImageView({ o }: { o: ImageObject }) {
+function ImageView({ o, editing }: { o: ImageObject; editing: boolean }) {
   const asset = useStore((s) => (o.assetId ? s.project.assets[o.assetId] : undefined));
+  const updateObjects = useStore((s) => s.updateObjects);
+  const setEditing = useStore((s) => s.setEditing);
+  const noteEditorRef = useRef<HTMLTextAreaElement>(null);
+  const noteBodyRef = useRef<HTMLElement>(null);
   const [failed, setFailed] = useState(false);
   const src = asset?.data ?? o.src ?? '';
   const missing = !src || failed;
+  const media = imageContentBox(o);
+
+  useEffect(() => setFailed(false), [src]);
+
+  useEffect(() => {
+    if (!editing || !o.noteEnabled || !noteEditorRef.current) return;
+    const el = noteEditorRef.current;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [editing, o.noteEnabled]);
+
+  // Measure the note at its current width. This keeps the object bounds in sync with text wrapping
+  // after edits, image resizing, and project loads (and lets the body shrink again when text does).
+  useLayoutEffect(() => {
+    if (!o.noteEnabled) return;
+    const body = noteBodyRef.current;
+    if (!body) return;
+    const editor = noteEditorRef.current;
+    if (editor) {
+      editor.style.height = 'auto';
+      editor.style.height = `${Math.max(IMAGE_NOTE_MIN_HEIGHT - 10, editor.scrollHeight)}px`;
+    }
+    const bodyH = Math.max(IMAGE_NOTE_MIN_HEIGHT, body.getBoundingClientRect().height);
+    const requiredH = Math.ceil(o.mediaH + IMAGE_NOTE_GAP + bodyH);
+    if (Math.abs(requiredH - o.h) > 1) updateObjects({ [o.id]: { h: requiredH } });
+  }, [editing, o.id, o.h, o.mediaH, o.noteEnabled, o.noteText, o.w, updateObjects]);
+
+  const imageContent = missing ? (
+    <div className="image-missing">
+      <Icon name="broken" size={28} />
+      <small>{o.assetId ? 'Image data missing from project' : 'Image unavailable (offline or removed)'}</small>
+      {o.src && <small className="muted">{hostOf(o.src)}</small>}
+    </div>
+  ) : (
+    <img src={src} alt={o.caption || o.noteText} draggable={false} onError={() => setFailed(true)} />
+  );
+
   return (
-    <figure className="image" style={{ opacity: o.opacity, borderWidth: o.borderWidth }}>
-      {missing ? (
-        <div className="image-missing">
-          <Icon name="broken" size={28} />
-          <small>{o.assetId ? 'Image data missing from project' : 'Image unavailable (offline or removed)'}</small>
-          {o.src && <small className="muted">{hostOf(o.src)}</small>}
-        </div>
-      ) : (
-        <img src={src} alt={o.caption} draggable={false} onError={() => setFailed(true)} />
+    <figure className={`image${o.noteEnabled ? ' image-note-enabled' : ''}${editing && o.noteEnabled ? ' image-note-editing' : ''}`}
+      style={{ opacity: o.opacity }}>
+      <div className="image-media" style={{ height: media.h, '--image-border-width': `${o.borderWidth}px` } as React.CSSProperties}>
+        {imageContent}
+        {o.caption && <figcaption className="image-caption-overlay">{o.caption}</figcaption>}
+      </div>
+      {o.noteEnabled && (
+        <figcaption ref={noteBodyRef} className="image-note-body">
+          {editing ? (
+            <textarea
+              ref={noteEditorRef}
+              className="image-note-editor"
+              value={o.noteText}
+              placeholder="Write a note…"
+              aria-label="Image note text"
+              onChange={(e) => updateObjects({ [o.id]: { noteText: e.target.value } })}
+              onBlur={() => setEditing(null)}
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }
+              }}
+            />
+          ) : (
+            <div className="image-note-text">
+              {o.noteText || <span className="image-note-placeholder">Double-click to write a note</span>}
+            </div>
+          )}
+        </figcaption>
       )}
-      {o.caption && <figcaption>{o.caption}</figcaption>}
     </figure>
   );
 }

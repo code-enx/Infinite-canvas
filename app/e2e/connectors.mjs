@@ -56,16 +56,17 @@ await page.mouse.up();
 let o = await objs();
 let c = o.find((x) => x.type === 'connector');
 check('connector created and attached A→B', !!c && c.from.objectId === 'A' && c.to.objectId === 'B', JSON.stringify(c?.points));
+check('connector stores the specific regions grabbed on each object', c?.from.anchor?.side === 'n' && Math.abs(c.from.anchor.offset - 0.5) < 0.01 && c?.to.anchor?.side === 'n' && Math.abs(c.to.anchor.offset - 1 / 3) < 0.01, JSON.stringify([c?.from.anchor, c?.to.anchor]));
 check('tool returns to select after connecting', (await S()).tool === 'select');
 check('connector is selected', (await S()).selection[0] === c?.id);
-check('default style is curved and a level run is a clean line', c?.style === 'curved' && c.points.every((p) => Math.abs(p[1] - c.points[0][1]) < 0.01));
+check('default style is a smooth curve with tangents leaving the selected top regions', c?.style === 'curved' && c.points.length > 12 && Math.abs(c.points[1][0] - c.points[0][0]) < 1);
 await page.screenshot({ path: '/tmp/shot-connected.png' });
 
 // ---- move B down: endpoints follow
-await page.evaluate(() => { const s = window.__icStore.getState(); s.commit(); s.updateObjects({ B: { y: 500 } }); });
+await page.evaluate(() => { const s = window.__icStore.getState(); s.commit(); s.updateObjects({ B: { y: 500, w: 240, h: 160 } }); });
 o = await objs(); c = o.find((x) => x.type === 'connector');
-check('endpoint follows moved object', c.to.y > 480 && c.to.x <= 700, `to=${c.to.x},${c.to.y}`);
-check('curve bends smoothly (many short steps, leaves horizontally)', c.points.length > 12 && Math.abs(c.points[1][1] - c.points[0][1]) < 1 && c.points.every((p, i) => i === 0 || Math.hypot(p[0] - c.points[i-1][0], p[1] - c.points[i-1][1]) < 40));
+check('endpoint follows the same relative region when its object moves and resizes', Math.abs(c.to.x - 780) < 1 && Math.abs(c.to.y - 500) < 1 && c.to.anchor?.side === 'n' && Math.abs(c.to.anchor.offset - 1 / 3) < 0.01, `to=${c.to.x},${c.to.y} anchor=${JSON.stringify(c.to.anchor)}`);
+check('curve remains smooth and leaves the selected top regions', c.points.length > 12 && Math.abs(c.points[1][0] - c.points[0][0]) < 1 && c.points.every((p, i) => i === 0 || Math.hypot(p[0] - c.points[i-1][0], p[1] - c.points[i-1][1]) < 40), JSON.stringify(c.points.slice(0, 4)));
 await page.evaluate(() => { const s = window.__icStore.getState(); const k = s.board().objects.find((x) => x.type === 'connector'); s.commit(); s.updateObjects({ [k.id]: { style: 'orthogonal' } }); });
 o = await objs(); c = o.find((x) => x.type === 'connector');
 check('angled style gives right-angle elbows', c.points.length >= 3 && c.points.every((p, i) => i === 0 || p[0] === c.points[i-1][0] || p[1] === c.points[i-1][1]));
@@ -94,10 +95,10 @@ check('dragging the end into empty space frees it', c.to.objectId === null && Ma
 const h2 = await (await page.$('[data-handle="to"]')).boundingBox();
 await page.mouse.move(h2.x + h2.width / 2, h2.y + h2.height / 2);
 await page.mouse.down();
-await page.mouse.move(off.x + 700 - 15, off.y + 550, { steps: 10 }); // 15px left of B's edge
+await page.mouse.move(off.x + 700 - 15, off.y + 580, { steps: 10 }); // 15px left of B's edge, halfway down
 await page.mouse.up();
 o = await objs(); c = o.find((x) => x.type === 'connector');
-check('dropping near an object snaps onto it (magnetic)', c.to.objectId === 'B');
+check('dragging an endpoint to another region reattaches there', c.to.objectId === 'B' && c.to.anchor?.side === 'w' && Math.abs(c.to.anchor.offset - 0.5) < 0.01, JSON.stringify(c.to.anchor));
 
 // ---- undo restores free end
 await page.keyboard.press('Control+z');

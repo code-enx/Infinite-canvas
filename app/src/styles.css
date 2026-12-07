@@ -150,11 +150,23 @@ details label { padding: 4px 0; }
 .obj-checklist.is-editing .checklist { outline: 1.5px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
 /* images */
-.image { margin: 0; width: 100%; height: 100%; border: 0 solid var(--text); box-sizing: border-box; position: relative; background: transparent; }
+.image { margin: 0; width: 100%; height: 100%; position: relative; display: block; overflow: visible; background: transparent; }
+.image-note-enabled { display: flex; flex-direction: column; align-items: stretch; }
+.image-media { position: relative; flex: 0 0 auto; width: 100%; overflow: hidden; box-sizing: border-box; background: transparent; }
+.image-media::after { content: ''; position: absolute; inset: 0; border: var(--image-border-width, 0px) solid var(--text); pointer-events: none; }
 .image img { display: block; width: 100%; height: 100%; object-fit: fill; user-select: none; -webkit-user-drag: none; }
-.image figcaption { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: 12px; color: #fff; background: rgba(0,0,0,0.45); text-align: center; }
+.image .image-caption-overlay { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 4px 8px; font-size: 12px; color: #fff; background: rgba(0,0,0,0.45); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .image-missing { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: repeating-linear-gradient(45deg, var(--panel-border) 0 8px, transparent 8px 16px); color: var(--muted); font-size: 12px; text-align: center; padding: 8px; border-radius: 4px; }
 .image-missing span { font-size: 24px; }
+.image-note-body {
+  flex: 0 0 auto; width: 100%; min-height: 64px; margin-top: 8px; padding: 8px 0 0;
+  color: var(--text); background: transparent; border-top: 1px solid var(--panel-border);
+  text-align: left; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.image-note-text { display: block; width: 100%; min-height: 54px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.image-note-placeholder { display: block; width: 100%; color: var(--muted); font-style: italic; white-space: normal; }
+.image-note-editor { display: block; width: 100%; min-height: 54px; height: auto; resize: none; overflow: hidden; outline: 0; border: 0; border-radius: 0; padding: 0 4px; margin: 0; background: transparent; color: var(--text); font: inherit; line-height: inherit; text-align: left; user-select: text; white-space: pre-wrap; }
+.obj-image.image-note-editing .image-note-body { outline: 1.5px solid var(--accent); outline-offset: 2px; }
 
 /* links */
 .link {

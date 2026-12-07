@@ -7,12 +7,15 @@ import {
   DEFAULT_FONT,
   DEFAULT_SETTINGS,
   FORMAT_VERSION,
+  IMAGE_NOTE_GAP,
+  IMAGE_NOTE_MIN_HEIGHT,
   type Asset,
   type Board,
   type BoardObject,
   type Camera,
   type ChecklistItem,
   type ChecklistObject,
+  type ConnectorAnchor,
   type ConnectorObject,
   type ImageObject,
   type LinkObject,
@@ -73,23 +76,72 @@ export function createNote(x: number, y: number, partial: Partial<NoteObject> = 
 }
 
 export function createImage(x: number, y: number, partial: Partial<ImageObject> & { naturalW: number; naturalH: number }): ImageObject {
-  // Default display size: natural size capped to 480 px on the long side (at zoom 1).
+  // New images retain the original plain-image behavior. A note area is an explicit opt-in.
   const scale = Math.min(1, 480 / Math.max(partial.naturalW, partial.naturalH, 1));
-  return {
+  const naturalDisplayW = Math.max(16, Math.round(partial.naturalW * scale));
+  const noteEnabled = partial.noteEnabled ?? false;
+  const w = Math.max(16, partial.w ?? naturalDisplayW);
+  const aspectHeight = Math.max(16, w * partial.naturalH / Math.max(1, partial.naturalW));
+  const mediaH = Math.max(16, partial.mediaH ?? (!noteEnabled && partial.h !== undefined ? partial.h : aspectHeight));
+  const noteH = noteEnabled ? Math.max(IMAGE_NOTE_MIN_HEIGHT, (partial.h ?? 0) - mediaH - IMAGE_NOTE_GAP) : 0;
+  const totalH = noteEnabled ? Math.max(partial.h ?? 0, mediaH + IMAGE_NOTE_GAP + noteH) : (partial.h ?? mediaH);
+  const image: ImageObject = {
     id: newId(),
     type: 'image',
     x,
     y,
-    w: Math.max(16, Math.round(partial.naturalW * scale)),
-    h: Math.max(16, Math.round(partial.naturalH * scale)),
+    w,
+    h: totalH,
     rotation: 0,
     locked: false,
     assetId: null,
     src: null,
     opacity: 1,
     borderWidth: 0,
+    mediaH,
     caption: '',
+    noteEnabled,
+    noteText: '',
     ...partial,
+  };
+  image.w = w;
+  image.h = totalH;
+  image.mediaH = mediaH;
+  image.noteEnabled = noteEnabled;
+  return image;
+}
+
+/** Rectangle occupied by the image pixels, excluding an optional note below it. */
+export function imageContentBox(image: ImageObject): { x: number; y: number; w: number; h: number } {
+  return { x: image.x, y: image.y, w: image.w, h: Math.max(16, image.mediaH ?? image.h) };
+}
+
+/** Height of the optional note body, excluding the gap above it. */
+export function imageNoteAreaHeight(image: ImageObject): number {
+  if (!image.noteEnabled) return 0;
+  return Math.max(IMAGE_NOTE_MIN_HEIGHT, image.h - imageContentBox(image).h - IMAGE_NOTE_GAP);
+}
+
+/** Enable or hide the note below an image without changing the image's position or size. */
+export function withImageNote(image: ImageObject, noteEnabled: boolean): ImageObject {
+  if (image.noteEnabled === noteEnabled) return image;
+  const media = imageContentBox(image);
+  return {
+    ...image,
+    noteEnabled,
+    w: media.w,
+    mediaH: media.h,
+    h: media.h + (noteEnabled ? IMAGE_NOTE_GAP + IMAGE_NOTE_MIN_HEIGHT : 0),
+  };
+}
+
+/** Restore the image pixels to their source dimensions; an attached note stays below them. */
+export function imageOriginalSize(image: ImageObject): Pick<ImageObject, 'w' | 'h' | 'mediaH'> {
+  const noteH = image.noteEnabled ? imageNoteAreaHeight(image) : 0;
+  return {
+    w: image.naturalW,
+    mediaH: image.naturalH,
+    h: image.naturalH + (image.noteEnabled ? IMAGE_NOTE_GAP + noteH : 0),
   };
 }
 
@@ -256,7 +308,10 @@ export function cloneObjects(objs: BoardObject[], dx = 0, dy = 0): BoardObject[]
   const copies = objs.map((o) => { const c = cloneObject(o, dx, dy); idMap.set(o.id, c.id); return c; });
   return copies.map((c) => {
     if (c.type !== 'connector') return c;
-    const remap = (e: ConnectorObject['from']) => ({ ...e, objectId: e.objectId ? idMap.get(e.objectId) ?? null : null });
+    const remap = (e: ConnectorObject['from']) => {
+      const objectId = e.objectId ? idMap.get(e.objectId) ?? null : null;
+      return { ...e, objectId, ...(!objectId ? { anchor: undefined } : {}) };
+    };
     return { ...c, from: remap(c.from), to: remap(c.to) };
   });
 }
@@ -342,16 +397,63 @@ function sanitizeObject(raw: unknown): BoardObject | null {
       const assetId = typeof raw.assetId === 'string' ? raw.assetId : null;
       const src = typeof raw.src === 'string' && /^(https?:|data:|file:)/i.test(raw.src) ? raw.src : null;
       if (!assetId && !src) return null;
+      const naturalW = Math.max(1, num(raw.naturalW, base.w));
+      const naturalH = Math.max(1, num(raw.naturalH, base.h));
+      const hasV5ImageFields = typeof raw.noteEnabled === 'boolean' || typeof raw.noteText === 'string' || typeof raw.mediaH === 'number';
+      let x = base.x;
+      let y = base.y;
+      let w = base.w;
+      let h = base.h;
+      let mediaH: number;
+      let noteEnabled: boolean;
+      let noteText: string;
+      let caption: string;
+
+      if (hasV5ImageFields) {
+        noteEnabled = raw.noteEnabled === true;
+        mediaH = Math.max(16, num(raw.mediaH, noteEnabled ? w * naturalH / naturalW : h));
+        noteText = str(raw.noteText, '');
+        caption = str(raw.caption, '');
+        h = noteEnabled ? Math.max(h, mediaH + IMAGE_NOTE_GAP + IMAGE_NOTE_MIN_HEIGHT) : mediaH;
+      } else if (raw.frame === true) {
+        // v4 stored an outer card in x/y/w/h and used caption as its editable text body.
+        // Convert it to an image-first object with an optional note below; keep the picture's
+        // visible position and source ratio, and move the old body into noteText.
+        const inset = 9; // old padding (8) + border (1)
+        x = base.x + inset;
+        y = base.y + inset;
+        w = Math.max(16, base.w - inset * 2);
+        mediaH = Math.max(16, w * naturalH / naturalW);
+        noteEnabled = true;
+        noteText = str(raw.caption, '');
+        caption = '';
+        h = mediaH + IMAGE_NOTE_GAP + IMAGE_NOTE_MIN_HEIGHT;
+      } else {
+        // v3 and older images, plus v4 plain images, retain the original image/caption behavior.
+        mediaH = Math.max(16, base.h);
+        noteEnabled = false;
+        noteText = '';
+        caption = str(raw.caption, '');
+        h = mediaH;
+      }
+
       return {
         ...base,
         type: 'image',
+        x,
+        y,
+        w,
+        h,
         assetId,
         src,
-        naturalW: Math.max(1, num(raw.naturalW, base.w)),
-        naturalH: Math.max(1, num(raw.naturalH, base.h)),
+        naturalW,
+        naturalH,
         opacity: Math.min(1, Math.max(0, num(raw.opacity, 1))),
         borderWidth: Math.max(0, num(raw.borderWidth, 0)),
-        caption: str(raw.caption, ''),
+        mediaH,
+        caption,
+        noteEnabled,
+        noteText,
       };
     }
     case 'link':
@@ -405,7 +507,18 @@ function sanitizeObject(raw: unknown): BoardObject | null {
     case 'connector': {
       const end = (raw_: unknown): ConnectorObject['from'] | null => {
         if (!isObj(raw_)) return null;
-        return { objectId: typeof raw_.objectId === 'string' ? raw_.objectId : null, x: num(raw_.x, 0), y: num(raw_.y, 0) };
+        const objectId = typeof raw_.objectId === 'string' ? raw_.objectId : null;
+        const side = isObj(raw_.anchor) ? raw_.anchor.side : undefined;
+        const validSide = side === 'n' || side === 's' || side === 'e' || side === 'w';
+        const anchor: ConnectorAnchor | undefined = objectId && validSide
+          ? { side: side as ConnectorAnchor['side'], offset: Math.min(1, Math.max(0, num((raw_.anchor as Record<string, unknown>).offset, 0.5))) }
+          : undefined;
+        return {
+          objectId,
+          x: num(raw_.x, 0),
+          y: num(raw_.y, 0),
+          ...(anchor ? { anchor } : {}),
+        };
       };
       const from = end(raw.from);
       const to = end(raw.to);
@@ -470,9 +583,10 @@ export function parseProject(json: string): Project {
   if (version > FORMAT_VERSION) {
     throw new ProjectFormatError(`This file was saved by a newer version (format ${version}). Please update the application.`);
   }
-  // Migration chain. v1 → v2 needs no structural change: sanitizeObject() supplies the new
-  // defaults (notes become 'box' kind, assets default to {}). v2 → v3 adds the 'connector'
-  // object type only (older files simply contain none). Future steps go here in order.
+  // Migration chain. v1 → v2 supplies text/image/link defaults; v2 → v3 adds checklist/connectors;
+  // v3 → v4 adds relative connector anchors and framed-image captions; v4 → v5 separates the legacy
+  // caption from an optional note below the image and stores media height independently of total bounds.
+  // sanitizeObject() implements these defaults and converts v4 image cards without discarding text.
   const assets: Record<string, Asset> = {};
   if (isObj(raw.assets)) for (const [id, a] of Object.entries(raw.assets)) { const s = sanitizeAsset(id, a); if (s) assets[id] = s; }
   const boards = Array.isArray(raw.boards) ? raw.boards.map(sanitizeBoard).filter((b): b is Board => b !== null) : [];

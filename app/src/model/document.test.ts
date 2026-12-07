@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cloneObject, createChecklist, createChecklistItem, createImage, createLink, createNote, createProject, createShape, createStroke, hostOf, isProbablyUrl, normalizeUrl, parseProject, ProjectFormatError, serializeProject, strokeBounds, translateObject } from './document';
+import { cloneObject, createChecklist, createChecklistItem, createConnector, createImage, createLink, createNote, createProject, createShape, createStroke, hostOf, imageContentBox, imageNoteAreaHeight, imageOriginalSize, isProbablyUrl, normalizeUrl, parseProject, ProjectFormatError, serializeProject, strokeBounds, translateObject, withImageNote } from './document';
 import { FORMAT_VERSION } from './types';
 
 describe('project file format', () => {
@@ -112,8 +112,8 @@ describe('format v2: text kinds, images, links, assets', () => {
     );
     const back = parseProject(serializeProject(p));
     const [img, ext, link, text] = back.boards[0].objects;
-    expect(img).toMatchObject({ type: 'image', assetId: 'abc', w: 480, h: 320, caption: 'The cave', opacity: 0.8 });
-    expect(ext).toMatchObject({ type: 'image', src: 'https://example.com/a.jpg', assetId: null });
+    expect(img).toMatchObject({ type: 'image', assetId: 'abc', w: 480, h: 320, mediaH: 320, noteEnabled: false, noteText: '', caption: 'The cave', opacity: 0.8 });
+    expect(ext).toMatchObject({ type: 'image', src: 'https://example.com/a.jpg', assetId: null, w: 480, h: 360, mediaH: 360, noteEnabled: false });
     expect(link).toMatchObject({ type: 'link', url: 'https://www.blender.org/', title: 'Blender Official Website' });
     expect(text).toMatchObject({ kind: 'text', fontFamily: 'Serif', textColor: '#dc2626' });
     expect(back.assets.abc.data).toBe('data:image/png;base64,iVBORw0KGgo=');
@@ -156,6 +156,73 @@ describe('format v2: text kinds, images, links, assets', () => {
     expect(isProbablyUrl('docs.blender.org/manual')).toBe(true);
     expect(isProbablyUrl('Justin climbs the hill')).toBe(false);
     expect(hostOf('https://www.blender.org/download/')).toBe('blender.org');
+  });
+});
+
+describe('format v5: image notes and connector anchors', () => {
+  it('keeps imported images plain by default and toggles an attached note without changing media bounds', () => {
+    const image = createImage(100, 200, { naturalW: 640, naturalH: 320 });
+    expect(image).toMatchObject({ x: 100, y: 200, w: 480, h: 240, mediaH: 240, noteEnabled: false, noteText: '', caption: '' });
+    expect(imageContentBox(image)).toEqual({ x: 100, y: 200, w: 480, h: 240 });
+
+    const noted = withImageNote({ ...image, noteText: 'Remember this reference' }, true);
+    expect(noted).toMatchObject({ x: 100, y: 200, w: 480, h: 312, mediaH: 240, noteEnabled: true, noteText: 'Remember this reference' });
+    expect(imageContentBox(noted)).toEqual({ x: 100, y: 200, w: 480, h: 240 });
+    expect(imageNoteAreaHeight(noted)).toBe(64);
+    expect(imageOriginalSize(noted)).toEqual({ w: 640, mediaH: 320, h: 392 });
+
+    const hidden = withImageNote(noted, false);
+    expect(hidden).toMatchObject({ x: 100, y: 200, w: 480, h: 240, mediaH: 240, noteEnabled: false, noteText: 'Remember this reference' });
+  });
+
+  it('migrates v4 image cards to optional notes and preserves plain-image captions', () => {
+    const p = createProject('v4 migration');
+    const raw = JSON.parse(serializeProject(p));
+    raw.formatVersion = 4;
+    raw.boards[0].objects = [
+      { id: 'card', type: 'image', x: 100, y: 200, w: 498, h: 322, rotation: 0, locked: false, assetId: null, src: 'https://example.com/card.png', naturalW: 640, naturalH: 320, opacity: 1, borderWidth: 0, frame: true, caption: 'A note from the older version' },
+      { id: 'plain', type: 'image', x: 400, y: 200, w: 200, h: 100, rotation: 0, locked: false, assetId: null, src: 'https://example.com/plain.png', naturalW: 200, naturalH: 100, opacity: 1, borderWidth: 0, frame: false, caption: 'Existing caption' },
+    ];
+    const migrated = parseProject(JSON.stringify(raw));
+    const card = migrated.boards[0].objects.find((o) => o.id === 'card');
+    const plain = migrated.boards[0].objects.find((o) => o.id === 'plain');
+    expect(migrated.formatVersion).toBe(5);
+    expect(card).toMatchObject({ x: 109, y: 209, w: 480, h: 312, mediaH: 240, noteEnabled: true, noteText: 'A note from the older version', caption: '' });
+    expect(plain).toMatchObject({ x: 400, y: 200, w: 200, h: 100, mediaH: 100, noteEnabled: false, noteText: '', caption: 'Existing caption' });
+  });
+
+  it('loads v3 images as plain and sanitizes attached relative connector anchors', () => {
+    const p = createProject('Migration');
+    const image = createImage(0, 0, { assetId: 'asset', naturalW: 100, naturalH: 60, w: 100, h: 60 });
+    const note = createNote(300, 0, { kind: 'box', text: 'target' });
+    const connector = createConnector(
+      { objectId: image.id, x: 100, y: 30, anchor: { side: 'e', offset: 0.25 } },
+      { objectId: note.id, x: 300, y: 20, anchor: { side: 'w', offset: 0.8 } },
+      { style: 'straight' },
+    );
+    p.boards[0].objects.push(image, note, connector);
+    const raw = JSON.parse(serializeProject(p));
+    raw.formatVersion = 3;
+    delete raw.boards[0].objects[0].noteEnabled;
+    delete raw.boards[0].objects[0].noteText;
+    delete raw.boards[0].objects[0].mediaH;
+    delete raw.boards[0].objects[2].from.anchor;
+    delete raw.boards[0].objects[2].to.anchor;
+    const legacy = parseProject(JSON.stringify(raw));
+    const legacyImage = legacy.boards[0].objects.find((o) => o.id === image.id);
+    const legacyConnector = legacy.boards[0].objects.find((o) => o.id === connector.id);
+    expect(legacyImage).toMatchObject({ type: 'image', w: 100, h: 60, mediaH: 60, noteEnabled: false });
+    expect(legacyConnector).toMatchObject({ type: 'connector', from: { objectId: image.id }, to: { objectId: note.id } });
+    if (legacyConnector?.type === 'connector') expect(legacyConnector.from.anchor).toBeUndefined();
+
+    raw.formatVersion = FORMAT_VERSION;
+    raw.boards[0].objects[2].from.anchor = { side: 'e', offset: 8 };
+    raw.boards[0].objects[2].to.anchor = { side: 'diagonal', offset: 0.2 };
+    const current = parseProject(JSON.stringify(raw));
+    const currentConnector = current.boards[0].objects.find((o) => o.id === connector.id);
+    if (currentConnector?.type !== 'connector') throw new Error('Connector was not restored');
+    expect(currentConnector.from.anchor).toEqual({ side: 'e', offset: 1 });
+    expect(currentConnector.to.anchor).toBeUndefined();
   });
 });
 

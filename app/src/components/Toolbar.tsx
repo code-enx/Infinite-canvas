@@ -2,6 +2,7 @@ import { useStore, type Tool } from '../store/useStore';
 import { FONT_ALIASES, FONT_FAMILIES, HIGHLIGHT_COLORS, NOTE_COLORS } from '../model/types';
 import { hasHighlight, stripHighlights, toggleHighlight } from '../model/highlight';
 import { imageFromBlob, pickImageFiles } from '../canvas/importers';
+import { imageOriginalSize, withImageNote } from '../model/document';
 import { viewportApi } from '../canvas/Canvas';
 import { Icon } from './Icon';
 import { useFilePicker } from './FilePickerContext';
@@ -227,6 +228,19 @@ export function Toolbar() {
       {images.length > 0 && (
         <div className="toolbar sub" aria-label="Image options">
           <span className="sub-label">Image</span>
+          <button
+            className={`small-btn${images.every((n) => n.noteEnabled) ? ' active' : ''}`}
+            aria-pressed={images.every((n) => n.noteEnabled)}
+            title="Show or hide an editable note area below the image; note text is kept when hidden"
+            onClick={() => {
+              const enable = !images.every((n) => n.noteEnabled);
+              commit();
+              updateObjects(Object.fromEntries(images.map((n) => {
+                const next = withImageNote(n, enable);
+                return [n.id, { x: next.x, y: next.y, w: next.w, h: next.h, mediaH: next.mediaH, noteEnabled: next.noteEnabled }];
+              })));
+            }}
+          >{images.every((n) => n.noteEnabled) ? 'Hide note' : 'Add note below'}</button>
           <label className="range" title="Opacity">
             <span>Opacity</span>
             <input type="range" min={0.1} max={1} step={0.05} value={images[0].opacity} onPointerDown={() => commit()} onChange={(e) => updateObjects(Object.fromEntries(images.map((n) => [n.id, { opacity: Number(e.target.value) }])))} />
@@ -235,10 +249,12 @@ export function Toolbar() {
             <span>Border</span>
             <input type="range" min={0} max={12} step={1} value={images[0].borderWidth} onPointerDown={() => commit()} onChange={(e) => updateObjects(Object.fromEntries(images.map((n) => [n.id, { borderWidth: Number(e.target.value) }])))} />
           </label>
-          <button className="small-btn" title="Reset to the image's original pixel size" onClick={() => { commit(); updateObjects(Object.fromEntries(images.map((n) => [n.id, { w: n.naturalW, h: n.naturalH }]))); }}>1:1</button>
+          <button className="small-btn" title="Reset to the image's original pixel size" onClick={() => { commit(); updateObjects(Object.fromEntries(images.map((n) => [n.id, imageOriginalSize(n)]))); }}>1:1</button>
           <input
             className="text-input caption"
             placeholder="Caption…"
+            title="Quick-edit the existing image caption shown over the image"
+            aria-label="Image caption"
             value={images[0].caption}
             onFocus={() => commit()}
             onChange={(e) => updateObjects(Object.fromEntries(images.map((n) => [n.id, { caption: e.target.value }])))}

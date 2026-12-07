@@ -38,11 +38,11 @@ SQLite is excellent, but a binary single-file DB is opaque to users, hard to dif
 incrementally, and tempting to corrupt via sync tools. We use SQLite only as a *derived* index for
 search (rebuildable at any time), so losing it costs nothing.
 
-## Format version 2 (implemented; v1 files load via migration)
+## Format version 5 (current; v1–v4 files migrate on load)
 
 ```jsonc
 {
-  "formatVersion": 2,
+  "formatVersion": 5,
   "id": "nanoid",
   "name": "Underground World",
   "createdAt": "ISO-8601", "updatedAt": "ISO-8601",
@@ -59,7 +59,8 @@ search (rebuildable at any time), so losing it costs nothing.
           "textColor": "#1f2430", "fontSize": 16, "fontFamily": "Inter" },
         { "id": "…", "type": "image", "x": 0, "y": 0, "w": 480, "h": 320, "rotation": 0, "locked": false,
           "assetId": "sha256-prefix | null", "src": "https://… | null", "naturalW": 1200, "naturalH": 800,
-          "opacity": 1, "borderWidth": 0, "caption": "" },
+          "opacity": 1, "borderWidth": 0, "mediaH": 320, "caption": "",
+          "noteEnabled": false, "noteText": "" },
         { "id": "…", "type": "link", "x": 0, "y": 0, "w": 280, "h": 84, "rotation": 0, "locked": false,
           "url": "https://www.blender.org/", "title": "Blender Official Website", "description": "" },
         { "id": "…", "type": "checklist", "x": 0, "y": 0, "w": 280, "h": 111, "rotation": 0, "locked": false,
@@ -78,6 +79,8 @@ search (rebuildable at any time), so losing it costs nothing.
 ```
 
 Units: world pixels at zoom 1. Pressure ∈ [0,1] exactly as the device reported it.
+
+For images, `w` and `mediaH` describe the image itself; `h` is the full object height and includes the optional note area when `noteEnabled` is true. New images default to `noteEnabled: false`. The existing `caption` remains a short overlay on the picture; `noteText` is a separate multiline field beneath it. The note area grows or shrinks with wrapping as the image width changes.
 
 `checklist` was added to v2 without a version bump because it is purely additive: an older build that
 does not know the type drops the object on load (loader rule 3) rather than failing, and all required
@@ -105,6 +108,14 @@ connector whose target object no longer exists becomes free at the last anchor p
 `ROUTE_MARGIN` (18 px) clearance from other notes/shapes/images/links/checklists (never pen strokes
 or other connectors), and uses a sparse-grid A* with a turn penalty; if an obstacle crowds an end so
 the margin cannot be kept, the line still goes around its body rather than through it.
+
+## Format version 4 — relative connector anchors and framed-image captions
+
+v4 added relative connector attachment anchors and an optional image frame/caption layout. v3 and older images load as plain images; connector ends gain a centred side anchor when needed.
+
+## Format version 5 — image-first bounds and optional notes below images
+
+v5 keeps the original image/caption behavior and adds an optional multiline note beneath the image. The `mediaH` field is independent of total object `h`, so image resizing always operates on the image itself while the note text reflows to the current width. Existing v4 frame text migrates into `noteText`; v4 plain-image captions remain in `caption`.
 
 ### Planned object types (schema sketch — added with their milestones)
 

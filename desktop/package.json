@@ -1,7 +1,7 @@
 {
   "name": "infinite-canvas",
   "productName": "Infinite Canvas",
-  "version": "0.4.2",
+  "version": "0.4.4",
   "description": "An infinite whiteboard for writing, drawing, planning and world-building.",
   "license": "MIT",
   "author": "Infinite Canvas contributors <infinitecanvas@example.com>",
@@ -61,14 +61,6 @@
         "name": "Infinite Canvas project",
         "mimeType": "application/x-infinite-canvas"
       }
-    ],
-    "deb": {
-      "compression": "gz"
-    },
-    "rpm": {
-      "fpm": [
-        "--rpm-compression=gzip"
-      ]
-    }
+    ]
   }
 }

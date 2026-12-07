@@ -30,9 +30,9 @@ pass, and the feature is usable from the UI without reading docs.
 |---|---|---|
 | Plain text objects (no box) + box notes with 1 px border; Text/Box toggle | ✅ | e2e 16 |
 | Bundled Inter font (OFL) + Serif/Mono stacks, per-object font/size/colour | ✅ | e2e 16 |
-| Images: drop from file manager, drop from websites (`text/html` `<img>`, URL), paste, file picker | ✅ | e2e 17–21 |
+| Images: drop from file manager, websites (`text/html` `<img>`, URL), paste, file picker; plain images by default with optional note below | ✅ | e2e 17–21 |
 | Embedded assets (content-addressed, GC'd on save), external-URL fallback, missing-image placeholder | ✅ | unit |
-| Aspect-locked resize, opacity, border, caption, 1:1, export original | ✅ | e2e 22 |
+| Aspect-locked media resize (Shift = free), opacity, border, caption, 1:1, export original; note wraps and auto-fits when resized | ✅ | e2e 22 |
 | Link cards: URL + custom title + description, open/copy, drop/paste URL → link | ✅ | e2e 19–20 |
 | Checklists: checkbox + text rows in one object (drag together), Enter/Backspace/Tab/Ctrl+Enter editing, progress bar, check all / remove completed, task count | ✅ (due dates/priority → M3) | unit `checklists`, e2e 24 |
 | Desktop close handling: in-window Save / Don't save / Cancel prompt (renderer modal, compositor-independent) driven by renderer dirty state (replaces `beforeunload` veto, which makes Electron windows unclosable); verified under Xvfb with xdotool (clean close, Cancel keeps window, Don't save exits with autosave intact). Window opts out of compositor transparency via `_NET_WM_WINDOW_OPACITY` | ✅ | `desktop/main.cjs` |

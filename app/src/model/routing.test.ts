@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createConnector, createNote, createShape, cloneObjects, parseProject, serializeProject, createProject } from './document';
-import { relinkConnectors, routeConnector, routeOne, sideFacing, snapTarget, ROUTE_MARGIN } from './routing';
+import { anchorAtPoint, pointOnSide, relinkConnectors, routeConnector, routeOne, sideFacing, snapTarget, ROUTE_MARGIN } from './routing';
 import type { BoardObject, ConnectorObject } from './types';
 import { distToSegment } from './geometry';
 
@@ -38,10 +38,45 @@ describe('routing', () => {
     expect(pts.length).toBe(2); // straight shot: no bends at all
   });
 
+  it('creates normalized anchors at the nearest region and keeps them through resizing', () => {
+    const original = box(10, 20, 200, 100);
+    const anchor = anchorAtPoint(original, { x: 210, y: 45 });
+    expect(anchor).toEqual({ side: 'e', offset: 0.25 });
+    expect(pointOnSide(box(30, 40, 400, 200), anchor)).toEqual({ x: 430, y: 90 });
+  });
+
   it('uses top/bottom sides when the target is below', () => {
     expect(sideFacing(box(0, 0), { x: 50, y: 500 })).toBe('s');
     expect(sideFacing(box(0, 0), { x: 500, y: 30 })).toBe('e');
     expect(sideFacing(box(0, 0, 400, 40), { x: 200, y: 300 })).toBe('s'); // wide card, target below-right: still bottom
+  });
+
+  it('does not route back through terminal objects when attached to chosen top regions', () => {
+    const a = box(100, 200, 180, 100);
+    const b = box(700, 500, 240, 160);
+    const pts = routeConnector(
+      { box: a, point: { x: 190, y: 200 }, anchor: { side: 'n', offset: 0.5 } },
+      { box: b, point: { x: 780, y: 500 }, anchor: { side: 'n', offset: 1 / 3 } },
+      'orthogonal',
+      [],
+    );
+    expect(isOrthogonal(pts)).toBe(true);
+    expect(pts[0]).toEqual([190, 200]);
+    expect(pts[1]?.[1] ?? Infinity).toBeLessThan(a.y); // leave upward from the chosen top edge
+    expect(pts.at(-1)).toEqual([780, 500]);
+    expect(pts.at(-2)?.[1] ?? Infinity).toBeLessThan(b.y); // arrive from outside the target's top edge
+    const crossesTerminal = [a, b].some((target) => pts.some((p, i) => {
+      if (i === 0) return false;
+      const [x0, y0] = pts[i - 1];
+      const [x1, y1] = p;
+      for (let t = 0; t <= 1; t += 0.02) {
+        const x = x0 + (x1 - x0) * t;
+        const y = y0 + (y1 - y0) * t;
+        if (x > target.x && x < target.x + target.w && y > target.y && y < target.y + target.h) return true;
+      }
+      return false;
+    }));
+    expect(crossesTerminal).toBe(false);
   });
 
   it('routes around an object sitting between the two ends', () => {
@@ -146,6 +181,25 @@ describe('relinkConnectors', () => {
     const c = routeOne(createConnector({ objectId: a.id, x: 0, y: 0 }, { objectId: b.id, x: 0, y: 0 }), [a, b]);
     return { a, b, c, objects: [a, b, c] as BoardObject[] };
   };
+
+  it('keeps endpoint attachment offsets on the same object regions when objects move and resize', () => {
+    const a = createNote(0, 0, { kind: 'box', w: 200, h: 100 });
+    const b = createNote(500, 0, { kind: 'box', w: 200, h: 100 });
+    const c = routeOne(createConnector(
+      { objectId: a.id, x: 200, y: 25, anchor: { side: 'e', offset: 0.25 } },
+      { objectId: b.id, x: 500, y: 75, anchor: { side: 'w', offset: 0.75 } },
+      { style: 'straight' },
+    ), [a, b]);
+    expect(c.from).toMatchObject({ x: 200, y: 25 });
+    expect(c.to).toMatchObject({ x: 500, y: 75 });
+
+    const resizedA = { ...a, x: 50, y: 20, w: 300, h: 200 };
+    const resizedB = { ...b, x: 600, y: 40, w: 400, h: 160 };
+    const next = relinkConnectors([a, b, c], [resizedA, resizedB, c]);
+    const moved = next.find((o) => o.id === c.id) as ConnectorObject;
+    expect(moved.from).toMatchObject({ x: 350, y: 70, anchor: { side: 'e', offset: 0.25 } });
+    expect(moved.to).toMatchObject({ x: 600, y: 160, anchor: { side: 'w', offset: 0.75 } });
+  });
 
   it('computes the route and bounds for a new connector', () => {
     const { a, b, c } = setup();

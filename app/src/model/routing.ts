@@ -15,13 +15,15 @@
  */
 import type { Box, Point } from './geometry';
 import { distToSegment, intersects, pointInBox } from './geometry';
-import type { BoardObject, ConnectorEnd, ConnectorObject } from './types';
+import type { BoardObject, ConnectorAnchor, ConnectorEnd, ConnectorObject, ConnectorSide } from './types';
 
-export type Side = 'n' | 's' | 'e' | 'w';
+export type Side = ConnectorSide;
 
 export interface Terminal {
   box: Box | null;
   point: Point;
+  /** Exact attachment on a target's side; absent means legacy auto-centred attachment. */
+  anchor?: ConnectorAnchor;
 }
 
 /** Clearance kept between a route and any obstacle (world units). */
@@ -84,6 +86,26 @@ export function nearestSide(b: Box, p: Point): { side: Side; point: Point; dist:
   return best;
 }
 
+/** Convert a boundary point into a stable, resize-aware side anchor. */
+export function anchorAtPoint(b: Box, p: Point): ConnectorAnchor {
+  const nearest = nearestSide(b, p);
+  const offset = nearest.side === 'n' || nearest.side === 's'
+    ? (nearest.point.x - b.x) / Math.max(1, b.w)
+    : (nearest.point.y - b.y) / Math.max(1, b.h);
+  return { side: nearest.side, offset: clamp(offset, 0, 1) };
+}
+
+/** World point for a normalized side anchor. */
+export function pointOnSide(b: Box, anchor: ConnectorAnchor): Point {
+  const t = clamp(anchor.offset, 0, 1);
+  switch (anchor.side) {
+    case 'n': return { x: b.x + b.w * t, y: b.y };
+    case 's': return { x: b.x + b.w * t, y: b.y + b.h };
+    case 'w': return { x: b.x, y: b.y + b.h * t };
+    case 'e': return { x: b.x + b.w, y: b.y + b.h * t };
+  }
+}
+
 function clamp(v: number, a: number, b: number) {
   return Math.max(a, Math.min(b, v));
 }
@@ -94,8 +116,12 @@ function clamp(v: number, a: number, b: number) {
 
 export function routeConnector(from: Terminal, to: Terminal, style: ConnectorObject['style'], obstacles: Box[]): [number, number][] {
   if (style === 'straight') {
-    const a = from.box ? boundaryTowards(from.box, to.box ? centre(to.box) : to.point) : from.point;
-    const b = to.box ? boundaryTowards(to.box, from.box ? centre(from.box) : from.point) : to.point;
+    const a = from.box
+      ? from.anchor ? pointOnSide(from.box, from.anchor) : boundaryTowards(from.box, to.box ? centre(to.box) : to.point)
+      : from.point;
+    const b = to.box
+      ? to.anchor ? pointOnSide(to.box, to.anchor) : boundaryTowards(to.box, from.box ? centre(from.box) : from.point)
+      : to.point;
     return [[a.x, a.y], [b.x, b.y]];
   }
   const way = routeOrthogonal(from, to, obstacles);
@@ -205,25 +231,28 @@ function routeOrthogonal(from: Terminal, to: Terminal, obstacles: Box[]): Point[
   // Pick exit/entry sides facing the other terminal.
   const toRef = to.box ? centre(to.box) : to.point;
   const fromRef = from.box ? centre(from.box) : from.point;
-  const sideA = from.box ? sideFacing(from.box, toRef) : null;
-  const sideB = to.box ? sideFacing(to.box, fromRef) : null;
-  const a = from.box && sideA ? anchorOnSide(from.box, sideA) : from.point;
-  const b = to.box && sideB ? anchorOnSide(to.box, sideB) : to.point;
+  const sideA = from.box ? from.anchor?.side ?? sideFacing(from.box, toRef) : null;
+  const sideB = to.box ? to.anchor?.side ?? sideFacing(to.box, fromRef) : null;
+  const a = from.box && sideA ? (from.anchor ? pointOnSide(from.box, from.anchor) : anchorOnSide(from.box, sideA)) : from.point;
+  const b = to.box && sideB ? (to.anchor ? pointOnSide(to.box, to.anchor) : anchorOnSide(to.box, sideB)) : to.point;
   let exitA = sideA ? { x: a.x + OUT[sideA].x * STUB, y: a.y + OUT[sideA].y * STUB } : a;
   let exitB = sideB ? { x: b.x + OUT[sideB].x * STUB, y: b.y + OUT[sideB].y * STUB } : b;
 
-  // Obstacles that matter: everything near the corridor between the two stubs (excluding the
-  // terminals themselves, which the caller already filtered out).
+  // Obstacles that matter: everything near the corridor between the two stubs, plus the
+  // terminal bodies themselves. Stubs start outside those bodies; routing must not reverse back
+  // through a terminal when both endpoints happen to use top/bottom (or left/right) sides.
   const corridor = inflate(bounds([exitA, exitB]), ROUTE_MARGIN * 6);
   let raws = obstacles.filter((o) => intersects(corridor, inflate(o, ROUTE_MARGIN))).slice(0, 60);
   // A free end placed on top of an object is not "blocked" by it.
   if (!sideA) raws = raws.filter((o) => !strictlyInside(exitA, inflate(o, ROUTE_MARGIN)));
   if (!sideB) raws = raws.filter((o) => !strictlyInside(exitB, inflate(o, ROUTE_MARGIN)));
-  // Crowded ends: an object right next to the side we leave from. Stop the stub before its body
-  // and give that object only the clearance that exists, so the route still goes around it.
+  // Crowded ends: an object right next to the side we leave from. Stop the stub before that
+  // non-terminal body's edge and give it only the clearance that exists.
   if (sideA) exitA = shortenStub(a, exitA, OUT[sideA], raws);
   if (sideB) exitB = shortenStub(b, exitB, OUT[sideB], raws);
-  const blocks = raws
+  const terminalBoxes = [from.box, to.box].filter((b): b is Box => !!b);
+  const routeObstacles = [...raws, ...terminalBoxes];
+  const blocks = routeObstacles
     .map((o) => {
       let m = ROUTE_MARGIN;
       for (const p of [exitA, exitB]) if (strictlyInside(p, inflate(o, m))) m = Math.min(m, distToBox(p, o) - 0.5);
@@ -494,7 +523,7 @@ export function isAttachable(o: BoardObject): boolean {
 
 function terminalFor(end: ConnectorEnd, byId: Map<string, BoardObject>): Terminal {
   const o = end.objectId ? byId.get(end.objectId) : undefined;
-  if (o) return { box: { x: o.x, y: o.y, w: o.w, h: o.h }, point: { x: end.x, y: end.y } };
+  if (o) return { box: { x: o.x, y: o.y, w: o.w, h: o.h }, point: { x: end.x, y: end.y }, anchor: end.anchor };
   return { box: null, point: { x: end.x, y: end.y } };
 }
 
@@ -543,14 +572,16 @@ export function relinkConnectors(prev: BoardObject[] | null, next: BoardObject[]
   const out = next.map((o) => {
     if (o.type !== 'connector') return o;
     const pc = prevById?.get(o.id) as ConnectorObject | undefined;
+    const sameAnchor = (a?: ConnectorAnchor, b?: ConnectorAnchor) => a?.side === b?.side && a?.offset === b?.offset;
     const endsChanged = !pc || pc.from.objectId !== o.from.objectId || pc.to.objectId !== o.to.objectId || pc.style !== o.style || pc.strokeWidth !== o.strokeWidth
+      || !sameAnchor(pc.from.anchor, o.from.anchor) || !sameAnchor(pc.to.anchor, o.to.anchor)
       || (!o.from.objectId && (pc.from.x !== o.from.x || pc.from.y !== o.from.y)) || (!o.to.objectId && (pc.to.x !== o.to.x || pc.to.y !== o.to.y));
     const targetChanged = (o.from.objectId && changedIds.has(o.from.objectId)) || (o.to.objectId && changedIds.has(o.to.objectId));
     const nearChange = !prevById || changed.some((b) => intersects(b, o));
     // A lost target: detach (keep the last anchor so the line stays where it was).
     let c = o;
-    if (c.from.objectId && !byId.has(c.from.objectId)) c = { ...c, from: { ...c.from, objectId: null } };
-    if (c.to.objectId && !byId.has(c.to.objectId)) c = { ...c, to: { ...c.to, objectId: null } };
+    if (c.from.objectId && !byId.has(c.from.objectId)) c = { ...c, from: { ...c.from, objectId: null, anchor: undefined } };
+    if (c.to.objectId && !byId.has(c.to.objectId)) c = { ...c, to: { ...c.to, objectId: null, anchor: undefined } };
     if (!endsChanged && !targetChanged && !nearChange && c === o && o.points.length) return o;
     touched = true;
     return routeOne(c, next, byId);

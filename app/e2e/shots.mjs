@@ -80,7 +80,7 @@ const baseProject = await page.evaluate(async (PHOTO) => {
     connector(mara, tomas),
     connector(question, light, { stroke: '#8b5cf6', label: 'ch. 7' }),
 
-    { ...base(730, 560, 300, 188), type: 'image', assetId, src: null, naturalW: 960, naturalH: 600, opacity: 1, borderWidth: 0, caption: 'Ploumanac’h at dusk — mood reference' },
+    { ...base(730, 560, 300, 188), type: 'image', assetId, src: null, naturalW: 960, naturalH: 600, opacity: 1, borderWidth: 0, mediaH: 188, noteEnabled: false, noteText: '', caption: 'Ploumanac’h at dusk — mood reference' },
     note(730, 40, 300, 24, 'SKETCHES', { fontSize: 13, textColor: '#6b7280' }),
     ...strokes,
     note(730, 500, 400, 44, 'Cover idea — pressure strokes drawn with a Huion pen, eraser on the back.', { fontSize: 13, textColor: '#6b7280' }),
@@ -191,7 +191,7 @@ await page.evaluate((PHOTO) => {
     box(420, 350, 285, 145, 'SYSTEMS TO VALIDATE\n\nInput: keyboard + controller\nCamera: smooth follow, soft bounds\nSave: checkpoint at the dock', '#e0f2fe'),
     box(740, 350, 280, 145, 'OPEN QUESTIONS\n\nHow much guidance in level one?\nAre flares an objective or a resource?', '#ddd6fe'),
     { ...base(420, 535, 285, 88), type: 'link', url: 'https://docs.godotengine.org/en/stable/tutorials/physics/physics_introduction.html', title: 'Godot · movement and physics', description: 'CharacterBody, input actions and collision layers' },
-    { ...base(740, 535, 280, 175), type: 'image', assetId, src: null, naturalW: 960, naturalH: 600, opacity: 1, borderWidth: 0, caption: 'Coastal level · palette reference' },
+    { ...base(740, 535, 280, 175), type: 'image', assetId, src: null, naturalW: 960, naturalH: 600, opacity: 1, borderWidth: 0, mediaH: 175, noteEnabled: false, noteText: '', caption: 'Coastal level · palette reference' },
   ], false);
   s.setSelection([]);
   s.setCamera({ x: 160, y: 45, zoom: 1 });
